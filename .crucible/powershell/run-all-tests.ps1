@@ -16,16 +16,37 @@ param(
     [int]$IdleTimeoutSeconds = 300,
     [switch]$NoTimeout,
     [switch]$Changed,
-    [string]$Base = 'HEAD'
+    [string]$Base = 'HEAD',
+    [string]$Shard,
+    [string]$ShardCount,
+    [switch]$List
 )
 
 if ($PSBoundParameters.ContainsKey('Base')) { $Changed = $true }
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$shardOption = if ($PSBoundParameters.ContainsKey('Shard')) { $Shard } else { $env:CRUCIBLE_TEST_SHARD }
+$countOption = if ($PSBoundParameters.ContainsKey('ShardCount')) { $ShardCount } else { $env:CRUCIBLE_TEST_SHARD_COUNT }
+$shardNumber = 0
+$numberOfShards = 0
+if ($null -ne $shardOption -or $null -ne $countOption) {
+    if ($Changed) { throw 'Sharding cannot be combined with -Changed or -Base.' }
+    if ($null -eq $shardOption -or $null -eq $countOption) {
+        throw '-Shard and -ShardCount must be supplied together (or set CRUCIBLE_TEST_SHARD and CRUCIBLE_TEST_SHARD_COUNT).'
+    }
+    if (-not [int]::TryParse($countOption, [ref]$numberOfShards) -or $numberOfShards -lt 1) {
+        throw '-ShardCount must be a positive integer.'
+    }
+    if (-not [int]::TryParse($shardOption, [ref]$shardNumber) -or $shardNumber -lt 1 -or $shardNumber -gt $numberOfShards) {
+        throw "Shard '$shardOption' must be an integer between 1 and -ShardCount ($numberOfShards)."
+    }
+}
+
 # The outer finally covers preflight exits as well as child failures, so a partial
 # run always leaves its full-suite reminder as the last line. TODO item 201.
 try {
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-$env:CRUCIBLE_SKIP_PROVENANCE = 'true'
+if (-not $List) { $env:CRUCIBLE_SKIP_PROVENANCE = 'true' }
 
 # Remove-Item reports most refusals inside a recursive delete (a file another process holds
 # open, an entry it may not delete) as non-terminating errors, which SilentlyContinue
@@ -51,32 +72,35 @@ function Write-OwnTestRunRootSurvival {
         ". The next run collects it once this process has exited.") -ForegroundColor Yellow
 }
 
-# Before any fixture is built, point git at an isolated global config so the suite
-# never inherits the developer's core.autocrlf. Defined in tests/_harness.ps1, which
-# every test file also dot-sources, so a solo test run is isolated identically.
-. (Join-Path $PSScriptRoot "tests/_harness.ps1")
+$harness = Join-Path $PSScriptRoot 'tests/_harness.ps1'
+# Unsharded execution reports harness failures before discovery. The Changed
+# selector also uses the harness's isolated git config for its diff probes.
+if ($Changed -or (-not $List -and $numberOfShards -eq 0)) { . $harness }
 
-$testsDir = Join-Path $PSScriptRoot "tests"
-$testFiles = Get-ChildItem -Path $testsDir -Filter '*test*.ps1' | Sort-Object Name
-
+$testsDir = Join-Path $PSScriptRoot 'tests'
 if ($Changed) {
     # Full-suite runs do not need selection or its git diff probes. Item 201.
     . (Join-Path $PSScriptRoot 'lib/test-selection.ps1')
     $selectionRoot = Split-Path -Parent $PSScriptRoot
     $selected = @(Get-AffectedTestFiles -Root $selectionRoot -Base $Base)
-    foreach ($entry in $selected) {
-        Write-Host ("SELECT " + $entry.File.Name + " - " + ($entry.Reasons -join '; ')) -ForegroundColor Cyan
+    if (-not $List) {
+        foreach ($entry in $selected) {
+            Write-Host ("SELECT " + $entry.File.Name + " - " + ($entry.Reasons -join '; ')) -ForegroundColor Cyan
+        }
     }
     $testFiles = @($selected | ForEach-Object { $_.File })
     if ($testFiles.Count -eq 0) {
+        if ($List) { exit 0 }
         $changedPaths = @(Get-TestSelectionChangedPaths -Root $selectionRoot -Base $Base)
         $description = if ($changedPaths.Count -gt 0) { $changedPaths -join ', ' } else { '(none)' }
         Write-Host "No affected test files selected. Changed files: $description"
         exit 0
     }
+} else {
+    $testFiles = @(Get-ChildItem -LiteralPath $testsDir -Filter '*.tests.ps1' -File | Sort-Object Name)
 }
 
-if (@($testFiles).Count -eq 0) {
+if ($testFiles.Count -eq 0) {
     Write-Host "No test files discovered under $testsDir" -ForegroundColor Red
     exit 1
 }
@@ -110,6 +134,100 @@ if ($markerErrors.Count -gt 0) {
     exit 1
 }
 
+# Scheduling weights are approximate Windows seconds. The eight largest files use
+# hosted run 46067596000 alongside the older estimates; update-bundle-core and
+# adopter-pipeline-e2e are scaled by item 421's measured local speedups.
+$weights = @{
+    'update-bundle-core.tests.ps1'           = 770
+    'adopter-pipeline-e2e.tests.ps1'         = 530
+    'crucible-gates-human.tests.ps1'         = 956
+    'run-isolated-checks.tests.ps1'          = 793
+    'launch-codex-specialist.tests.ps1'      = 718
+    'project-native-roots.tests.ps1'         = 534
+    'crucible-refusals.tests.ps1'            = 508
+    'adopter-update-materialization.tests.ps1' = 461
+    'run-all-tests-runner.tests.ps1'         = 426
+    'native-alias-sweep.tests.ps1'           = 415
+    'operator-merge-verification.tests.ps1'  = 141
+    'check-assertion-deletion.tests.ps1'     = 136
+    'crucible.tests.ps1'                      = 133
+    'crucible-gates-reject-abandon.tests.ps1' = 125
+    'update-bundle-rename-prune.tests.ps1'   = 122
+    'shipped-tests-framework-layout.tests.ps1' = 118
+    'update-bundle-scope-snapshot.tests.ps1' = 93
+    'watch-adopter-ci.tests.ps1'             = 88
+    'init-project-config-version.tests.ps1'  = 82
+    'check-linux-leg.tests.ps1'              = 81
+    'implementation-hooks.tests.ps1'         = 79
+    'crucible-gates-breakers.tests.ps1'       = 75
+    'shipped-tests-crucible-lint.tests.ps1'  = 70
+    'project-hook-chaining.tests.ps1'        = 69
+    'check-generated-docs.tests.ps1'         = 62
+    'validate-config.tests.ps1'              = 61
+    'new-handoff.tests.ps1'                  = 56
+    'validate-backlog.tests.ps1'             = 55
+    'rebaseline-handoff.tests.ps1'           = 51
+    'init-project-core.tests.ps1'            = 51
+    'init-project-instructions.tests.ps1'    = 50
+    'check-prompt-version.tests.ps1'         = 49
+    'crucible-doctor.tests.ps1'               = 48
+    'examples-mirror-sync.tests.ps1'         = 45
+    'install-manifest.tests.ps1'             = 42
+    'crucible-gates-routing.tests.ps1'        = 42
+    'analyze-evals.tests.ps1'                = 36
+    'adopter-bootstrap.tests.ps1'            = 36
+    'concurrent-worktrees.tests.ps1'         = 36
+    'check-merge-conflicts.tests.ps1'        = 34
+    'check-mojibake.tests.ps1'               = 33
+    'scope-violation-circuit-breaker.tests.ps1' = 32
+    'init-rerun-task-md.tests.ps1'           = 32
+    'factory-shim.tests.ps1'                 = 31
+    'check-ascii.tests.ps1'                  = 31
+    'status-drift.tests.ps1'                 = 30
+    'crucible-gates-completion.tests.ps1'     = 30
+    'update-bundle-custom-regions.tests.ps1' = 29
+    'staged-gate-scans.tests.ps1'            = 29
+    'no-code-closure.tests.ps1'              = 27
+    'archive-task.tests.ps1'                 = 27
+    'crucible-gates-affinity.tests.ps1'       = 25
+    'crucible-gates-handoff.tests.ps1'        = 24
+    'install-hooks.tests.ps1'                = 23
+    'adopter-smoke.tests.ps1'                = 20
+    'provenance-manifest.tests.ps1'          = 20
+    'budget-overrun-circuit-breaker.tests.ps1' = 20
+}
+
+if ($numberOfShards -gt 1) {
+    # Place each file in the least-loaded shard, with ordinal names and then
+    # shard number breaking ties. Serial work occupies the whole job, so charge
+    # it for all four Windows CI worker slots even on other hosts.
+    $byName = [Collections.Generic.SortedDictionary[string, IO.FileInfo]]::new([StringComparer]::Ordinal)
+    foreach ($file in $testFiles) { $byName.Add($file.Name, $file) }
+    $weighted = foreach ($file in $byName.Values) {
+        $cost = $weights[$file.Name] ?? 30
+        if ($serialReasons.ContainsKey($file.Name)) { $cost *= 4 }
+        [PSCustomObject]@{ File = $file; Cost = $cost }
+    }
+    $loads = [long[]]::new([Math]::Min($numberOfShards, $testFiles.Count))
+    $testFiles = @(foreach ($entry in ($weighted | Sort-Object Cost -Descending -Stable)) {
+        $lightest = 0
+        for ($i = 1; $i -lt $loads.Length; $i++) {
+            if ($loads[$i] -lt $loads[$lightest]) { $lightest = $i }
+        }
+        $loads[$lightest] += $entry.Cost
+        if ($lightest + 1 -eq $shardNumber) { $entry.File }
+    })
+}
+
+if ($List) {
+    $testFiles | ForEach-Object { $_.Name }
+    exit 0
+}
+if ($numberOfShards -gt 0) {
+    Write-Host "Shard ${shardNumber}/${numberOfShards}: selected $($testFiles.Count) test files." -ForegroundColor Cyan
+    if ($testFiles.Count -eq 0) { exit 0 }
+    . $harness
+}
 
 # Determine throttle limit if not provided
 if ($ThrottleLimit -le 0) {
@@ -313,6 +431,10 @@ try {
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
         $psi.CreateNoWindow = $true
+        # Runner settings belong to this checkout's job. Workers may launch
+        # nested runners over their own fixture suites.
+        [void]$psi.Environment.Remove('CRUCIBLE_TEST_SHARD')
+        [void]$psi.Environment.Remove('CRUCIBLE_TEST_SHARD_COUNT')
 
         $ledgerParent = if ($env:CRUCIBLE_TEST_WORKTREE_LEDGER) {
             $env:CRUCIBLE_TEST_WORKTREE_LEDGER
@@ -487,78 +609,12 @@ try {
     } else {
         Write-Host "Running tests in parallel (ThrottleLimit = $ThrottleLimit)..." -ForegroundColor Cyan
 
-        # Scheduling weights are seconds per file on an 8-job Windows run. Start
-        # heaviest files first so the longest is not left alone after the pool drains.
-        # Only order matters: stale weights cost time, never correctness. Files under
-        # 20s and new files weigh 0 and sort by name.
-        $weights = @{
-            'adopter-update-materialization.tests.ps1' = 461
-            'run-all-tests-runner.tests.ps1'         = 426
-            'crucible-gates-human.tests.ps1'          = 316
-            'operator-merge-verification.tests.ps1'  = 141
-            'check-assertion-deletion.tests.ps1'     = 136
-            'crucible.tests.ps1'                      = 133
-            'crucible-gates-reject-abandon.tests.ps1' = 125
-            'update-bundle-rename-prune.tests.ps1'   = 122
-            'shipped-tests-framework-layout.tests.ps1' = 118
-            'adopter-pipeline-e2e.tests.ps1'         = 114
-            'update-bundle-core.tests.ps1'           = 99
-            'update-bundle-scope-snapshot.tests.ps1' = 93
-            'launch-codex-specialist.tests.ps1'      = 89
-            'watch-adopter-ci.tests.ps1'             = 88
-            'init-project-config-version.tests.ps1'  = 82
-            'check-linux-leg.tests.ps1'              = 81
-            'implementation-hooks.tests.ps1'         = 79
-            'crucible-gates-breakers.tests.ps1'       = 75
-            'shipped-tests-crucible-lint.tests.ps1'  = 70
-            'project-hook-chaining.tests.ps1'        = 69
-            'check-generated-docs.tests.ps1'         = 62
-            'validate-config.tests.ps1'              = 61
-            'new-handoff.tests.ps1'                  = 56
-            'validate-backlog.tests.ps1'             = 55
-            'rebaseline-handoff.tests.ps1'           = 51
-            'init-project-core.tests.ps1'            = 51
-            'init-project-instructions.tests.ps1'    = 50
-            'check-prompt-version.tests.ps1'         = 49
-            'crucible-doctor.tests.ps1'               = 48
-            'examples-mirror-sync.tests.ps1'         = 45
-            'install-manifest.tests.ps1'             = 42
-            'crucible-gates-routing.tests.ps1'        = 42
-            'analyze-evals.tests.ps1'                = 36
-            'adopter-bootstrap.tests.ps1'            = 36
-            'concurrent-worktrees.tests.ps1'         = 36
-            'run-isolated-checks.tests.ps1'          = 36
-            'check-merge-conflicts.tests.ps1'        = 34
-            'check-mojibake.tests.ps1'               = 33
-            'scope-violation-circuit-breaker.tests.ps1' = 32
-            'init-rerun-task-md.tests.ps1'           = 32
-            'factory-shim.tests.ps1'                 = 31
-            'check-ascii.tests.ps1'                  = 31
-            'status-drift.tests.ps1'                 = 30
-            'crucible-gates-completion.tests.ps1'     = 30
-            'update-bundle-custom-regions.tests.ps1' = 29
-            'staged-gate-scans.tests.ps1'            = 29
-            'no-code-closure.tests.ps1'              = 27
-            'archive-task.tests.ps1'                 = 27
-            'crucible-gates-affinity.tests.ps1'       = 25
-            'crucible-gates-handoff.tests.ps1'        = 24
-            'install-hooks.tests.ps1'                = 23
-            'adopter-smoke.tests.ps1'                = 20
-            'provenance-manifest.tests.ps1'          = 20
-            'budget-overrun-circuit-breaker.tests.ps1' = 20
-        }
-
         $parallelFiles = @($testFiles | Where-Object { -not $serialReasons.ContainsKey($_.Name) })
         $serialFiles = @($testFiles | Where-Object { $serialReasons.ContainsKey($_.Name) })
 
         # Sort parallel files by scheduling weight descending, then alphabetically ascending
-        $parallelFiles = @($parallelFiles | Sort-Object @{Expression = {
-            if ($weights.ContainsKey($_.Name)) {
-                $weights[$_.Name]
-            } else {
-                0
-            }
-        }; Descending = $true}, @{Expression = { $_.Name }; Ascending = $true})
+        $parallelFiles = @($parallelFiles | Sort-Object @{Expression = { $weights[$_.Name] ?? 0 }; Descending = $true},
+            @{Expression = { $_.Name }; Ascending = $true})
 
         $running = @()
         $completed = @()
@@ -828,11 +884,13 @@ exit 0
 } finally {
     if ($Changed) {
         # Empty selections exit before the normal runner cleanup. Item 201.
-        $ownsRoot = Get-Variable -Name CRUCIBLE_TEST_ROOT_CREATED -ValueOnly -ErrorAction SilentlyContinue
+        $ownsRoot = Get-Variable -Name CRUCIBLE_TEST_ROOT_CREATED -Scope Local -ValueOnly -ErrorAction SilentlyContinue
         if ($ownsRoot -and $env:CRUCIBLE_TEST_ROOT -and (Test-Path -LiteralPath $env:CRUCIBLE_TEST_ROOT)) {
             $ownRootReason = Remove-TestRunRootDirectory -Path $env:CRUCIBLE_TEST_ROOT
             if ($null -ne $ownRootReason) { Write-OwnTestRunRootSurvival -Path $env:CRUCIBLE_TEST_ROOT -Reason $ownRootReason }
         }
-        Write-Host 'Partial run: the full suite (no -Changed) and the Linux leg are still required before pushing.' -ForegroundColor Yellow
+        if (-not $List) {
+            Write-Host 'Partial run: the full suite (no -Changed) and the Linux leg are still required before pushing.' -ForegroundColor Yellow
+        }
     }
 }

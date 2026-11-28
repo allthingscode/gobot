@@ -265,15 +265,12 @@ function Get-FrameworkOwnedFiles {
     }
     $manifest = Get-InstallManifest -FrameworkRoot $FrameworkRoot
     $roots = @(Get-InstallSourceRoot -Manifest $manifest)
+    if ($roots.Count -eq 0) { return @() }
 
     if (-not [string]::IsNullOrWhiteSpace($AtCommit)) {
-        $files = @()
-        foreach ($root in $roots) {
-            $treeOutput = @(git -C (Resolve-FilesystemPath -Path $FrameworkRoot) ls-tree -r --name-only $AtCommit -- $root 2>$null)
-            if ($LASTEXITCODE -ne 0) {
-                throw "Unable to enumerate install files at commit $AtCommit under $root"
-            }
-            $files += $treeOutput
+        $files = @(git -C (Resolve-FilesystemPath -Path $FrameworkRoot) ls-tree -r --name-only $AtCommit -- @roots 2>$null)
+        if ($LASTEXITCODE -ne 0) {
+            throw "Unable to enumerate install files at commit $AtCommit under $($roots -join ', ')"
         }
         return @($files | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { ConvertTo-ManifestRelativePath -Path ([string]$_) } | Where-Object { -not (Test-FrameworkDevOnlyFile -Path $_) } | Sort-Object -Unique)
     }

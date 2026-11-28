@@ -48,9 +48,8 @@ Bump `VERSION` BEFORE tagging. The tag references the commit that contains the n
 Under the batched push cadence in [../CONTRIBUTING.md](../CONTRIBUTING.md), the
 release commit can sit locally for days before it is pushed. Automatic CI
 verifies Ubuntu on the pushed `main` tip, and manual dispatch defaults to
-Windows on that ref's tip. The tip is green when the push run's Ubuntu job
-and the dispatched Windows job are both green, rather than every commit in
-the batch being verified. So the
+Windows on that ref's tip. The tip is green when both Ubuntu shards in the
+push run and both Windows shards in the dispatch are green. The
 release commit is usually not the commit CI verifies: later commits land on top
 of it while the batch waits. Do not create the tag while the release is
 unpushed, and do not tag the release commit by hash. Push first, then tag the
@@ -87,12 +86,13 @@ On `STOP`, re-cut the release rather than tagging over it.
    git push origin main
    gh workflow run ci.yml --ref main
    ```
-   Wait for the push run's Ubuntu job and the dispatched Windows job to pass
-   on the same resulting tip. Do not continue while either leg is red or still
-   running. If the push was tracking-doc-only, no push run exists; the last
-   code tip's Ubuntu result applies, or dispatch with `-f os=both`. Push CI triggers only on `main`; verifying another branch needs
-   `gh workflow run ci.yml --ref <branch> -f os=both` and both dispatched jobs
-   green. Push and dispatch runs have separate concurrency groups.
+   Wait for both Ubuntu shards in the push run and both Windows shards in the
+   dispatch to pass on the same resulting tip. Do not continue while any shard
+   is red or still running. If the push was tracking-doc-only, no push run
+   exists; the last code tip's Ubuntu result applies, or dispatch with
+   `-f os=both`. Push CI triggers only on `main`. To verify another branch, run
+   `gh workflow run ci.yml --ref <branch> -f os=both` and wait for all four
+   dispatched shards to pass. Push and dispatch runs have separate concurrency groups.
 
 6. **Tag the verified tip, then push the tag:**
    ```powershell

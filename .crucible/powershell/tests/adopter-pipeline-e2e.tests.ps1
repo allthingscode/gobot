@@ -11,26 +11,44 @@ Set-StrictMode -Version Latest
 
 $REPO_ROOT = (Resolve-Path -Path "$PSScriptRoot/../..").Path
 . (Join-Path $PSScriptRoot '_harness.ps1')
+. (Join-Path $PSScriptRoot '_fixtures.ps1')
 . (Join-Path $REPO_ROOT "powershell/lib/platform.ps1")
-. (Join-Path $REPO_ROOT "powershell/lib/time.ps1")
 . (Join-Path $REPO_ROOT "powershell/lib/config-helpers.ps1")
-$INIT_SCRIPT = Join-Path $REPO_ROOT "powershell/init-project.ps1"
 $CRUCIBLE_SCRIPT = Join-Path $REPO_ROOT "powershell/crucible.ps1"
 $NEWHANDOFF_SCRIPT = Join-Path $REPO_ROOT "powershell/new-handoff.ps1"
 
 $results = @()
+$script:PreparedAdopter = $null
 
+function Get-PreparedAdopter {
+    if ($null -eq $script:PreparedAdopter) {
+        $seed = Join-Path $tempRoot 'adopter-seed'
+        Copy-Item -LiteralPath (Get-SharedAdopterFixture) -Destination $seed -Recurse -Force
 
+        $srcDir = Join-Path $seed 'src'
+        New-Item -ItemType Directory -Path $srcDir -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $srcDir 'feature.txt') -Value 'work product'
 
+        $configPath = Join-Path $seed '.crucible/config.yaml'
+        $cfg = [IO.File]::ReadAllText($configPath)
+        $cfg = $cfg.Replace('replace-with-project-quick-test-command', 'echo quick')
+        $cfg = $cfg.Replace('replace-with-project-full-test-command', 'echo full')
+        $cfg = $cfg.Replace('Replace with project-specific engineering rules.', 'Rules updated.')
+        [IO.File]::WriteAllText($configPath, $cfg)
 
+        # Commit the generated agents and the bundle. The cleanliness and
+        # committed-config gates inspect this state during the pipeline.
+        $prepare = Invoke-ExternalCommand {
+            git -C $seed add src/feature.txt .claude/agents .crucible
+            if ($LASTEXITCODE -ne 0) { throw "Could not stage the adopter seed (exit $LASTEXITCODE)" }
+            git -C $seed commit -m 'commit the Crucible bundle and work product' --quiet
+        }
+        if ($prepare.ExitCode -ne 0) { throw "Could not commit the adopter seed: $($prepare.Output)" }
+        $script:PreparedAdopter = $seed
+    }
+    return $script:PreparedAdopter
+}
 
-
-
-
-
-
-# Stand up a fully-initialized adopter project with a deployment -> done handoff
-# already queued, so a single crucible.ps1 -Init reaches the human gate.
 # Stand up a fully-initialized adopter project with one active feature spec
 # registered in BACKLOG.md. Returns the project root. Shared by all pipeline tests.
 function New-AdopterProject {
@@ -39,43 +57,12 @@ function New-AdopterProject {
     $slug = $Title.Replace(" ", "_")
     $projectRoot = Join-Path $Root "app"
 
-    . (Join-Path $PSScriptRoot "_fixtures.ps1")
-    $sharedFixture = Get-SharedAdopterFixture
-    Copy-Item -Path $sharedFixture -Destination $projectRoot -Recurse
+    Copy-Item -LiteralPath (Get-PreparedAdopter) -Destination $projectRoot -Recurse -Force
 
-    $srcDir = Join-Path $projectRoot "src"
-    New-Item -ItemType Directory -Path $srcDir -Force | Out-Null
-    Set-Content -Path (Join-Path $srcDir "feature.txt") -Value "work product"
-    # The Operator writes the dev log before the deployment -> done handoff, and the
-    # dev-log check runs ahead of the Human Gate.
-    $devLogsDir = Join-Path $projectRoot ".crucible/dev-logs"
+    # The dev-log gate reads the task entry from ignored runtime state.
+    $devLogsDir = Join-Path $projectRoot '.crucible/dev-logs'
     New-Item -ItemType Directory -Path $devLogsDir -Force | Out-Null
-    [System.IO.File]::WriteAllText((Join-Path $devLogsDir "UNPUBLISHED_LOGS.md"), "## $TaskId`nValid dev log entry.`n", [System.Text.UTF8Encoding]::new($false))
-
-    Push-Location $projectRoot
-    try {
-        git config user.name "Test User"
-        git config user.email "test@example.com"
-        # init-project generates .claude/agents/crucible-*.md at the project root (item 213),
-        # which an adopter commits with the scaffold; the cleanliness gate flags it otherwise.
-        git add src/feature.txt .crucible/dev-logs/UNPUBLISHED_LOGS.md .claude/agents
-        git commit -m "add feature.txt" --quiet
-    } finally {
-        Pop-Location
-    }
-
-    # Make verification commands cheap and replace the engineering-rules placeholder.
-    $configPath = Join-Path $projectRoot ".crucible/config.yaml"
-    $cfg = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
-    $cfg = $cfg.Replace("replace-with-project-quick-test-command", "echo quick")
-    $cfg = $cfg.Replace("replace-with-project-full-test-command", "echo full")
-    $cfg = $cfg.Replace("Replace with project-specific engineering rules.", "Rules updated.")
-    $cfg | Out-File -LiteralPath $configPath -Encoding UTF8
-    # The checks runner refuses an uncommitted config.yaml (item 254), so commit it with the
-    # bundle as docs/git-policy.md says an adopter does. Committing the config alone splits
-    # the untracked .crucible/ entry into the bundle files the integrity breaker reports.
-    git -C $projectRoot add .crucible
-    git -C $projectRoot commit -m "commit the Crucible bundle and checks" --quiet
+    [IO.File]::WriteAllText((Join-Path $devLogsDir 'UNPUBLISHED_LOGS.md'), "## $TaskId`nValid dev log entry.`n")
 
     # Active spec for the task (present so the router can resolve it).
     $specPath = Join-Path $projectRoot (".crucible/backlog/features/active/" + $TaskId + "_" + $slug + ".md")
@@ -145,8 +132,8 @@ function Write-PipelineHandoff {
 
     $handoffDir = Join-Path (Get-ConfiguredPath -Key "session" -ProjectRoot $ProjectRoot) "handoffs"
     New-Item -ItemType Directory -Path $handoffDir -Force | Out-Null
-    $ts = Get-UtcFileTimestampMs
-    $path = Join-Path $handoffDir ($TaskId + "-" + $ts + ".json")
+    # Sequence the seeded files by transition count, independent of clock resolution.
+    $path = Join-Path $handoffDir ('{0}-20000101T000000{1:000}Z.json' -f $TaskId, $Count)
     ($h | ConvertTo-Json -Depth 12) | Set-Content -Path $path -Encoding UTF8
     return $path
 }
@@ -174,11 +161,15 @@ function New-DeploymentGateFixture {
     Push-Location $projectRoot
     try {
         $head = (Invoke-ExternalCommand -AsLines { git rev-parse HEAD }).Trim()
+        $handoffDir = Join-Path (Get-ConfiguredPath -Key 'session' -ProjectRoot $projectRoot) 'handoffs'
+        $handoffPath = Join-Path $handoffDir 'F-900-20000101T000001Z.json'
+        # This call prepares the pending handoff. The tests below still launch
+        # the Init and installed new-handoff entrypoints as separate processes.
         $hCmd = Invoke-ExternalCommand {
-            & (Get-PwshCommand) -NoProfile -ExecutionPolicy Bypass -File $NEWHANDOFF_SCRIPT `
+            & $NEWHANDOFF_SCRIPT `
                 -TaskId "F-900" -Source "deployment" -Target "done" `
                 -Reason "Operator completed merge; ready to finalize" `
-                -CommitHash $head -SessionCycleId $Cycle -ProjectRoot $projectRoot
+                -CommitHash $head -SessionCycleId $Cycle -ProjectRoot $projectRoot -OutputPath $handoffPath
         }
         if ($hCmd.ExitCode -ne 0) {
             throw ("new-handoff failed (" + $hCmd.ExitCode + "): " + ($hCmd.Output -join "`n"))
@@ -194,6 +185,19 @@ $tempRoot = New-TestFixtureRoot -NameHint "pipeline-e2e"
 
 $savedCycleEnv = $env:CRUCIBLE_CYCLE_ID
 try {
+    $results += Run-Test 'Prepared adopter copies isolate files and Git refs' {
+        $seed = Get-PreparedAdopter
+        $project = New-AdopterProject -Root (Join-Path $tempRoot 'isolation') -TaskId 'F-421' -Title 'Fixture Isolation' -Status 'Ready' -StatusTarget 'Groomer'
+        $devLog = '.crucible/dev-logs/UNPUBLISHED_LOGS.md'
+        $copyLogPath = Join-Path $project $devLog
+        $ignored = Invoke-Git -Directory $project check-ignore --quiet -- $devLog
+        Assert-Result 'task dev log stays in the copy as ignored runtime state' ($ignored.ExitCode -eq 0 -and [IO.File]::ReadAllText($copyLogPath) -match '(?m)^## F-421$' -and -not (Test-Path -LiteralPath (Join-Path $seed $devLog))) $devLog
+
+        $branch = Invoke-Git -Directory $project branch fixture-isolation
+        $seedBranch = Invoke-Git -Directory $seed show-ref --verify --quiet refs/heads/fixture-isolation
+        Assert-Result 'copy ref changes leave the seed repo alone' ($branch.ExitCode -eq 0 -and $seedBranch.ExitCode -eq 1) 'fixture-isolation leaked into the seed or could not be created'
+    }
+
     $results += Run-Test -Name 'Item 414 branchless handoff to verification skips base_commit check' -Body {
         $task = 'R-414'
         $cycle = 'cycle-414'
