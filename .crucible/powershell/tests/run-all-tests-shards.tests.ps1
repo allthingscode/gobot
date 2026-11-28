@@ -6,9 +6,11 @@ $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot '../run-all-tests.ps1'
 $shell = Get-RunningPowerShellCommand
 $results = @(Run-Test 'The runner exposes shard selection' {
-    $parameters = (Get-Command -Name $runner).Parameters
-    Assert-Result 'Shard and ShardCount parameters exist' ($parameters.ContainsKey('Shard') -and $parameters.ContainsKey('ShardCount')) 'The runner has no shard selector.'
-    Assert-Result 'List exposes the shard plan without running tests' ($parameters.ContainsKey('List')) 'Use the runner listing to inspect membership safely.'
+    $tokens = $null; $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $runner).Path, [ref]$tokens, [ref]$parseErrors)
+    $parameters = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+    Assert-Result 'Shard and ShardCount parameters exist' (($parameters -contains 'Shard') -and ($parameters -contains 'ShardCount')) 'The runner has no shard selector.'
+    Assert-Result 'List exposes the shard plan without running tests' ($parameters -contains 'List') 'Use the runner listing to inspect membership safely.'
 })
 if ($results -contains $false) { Write-TestFileSummary -Results $results }
 
