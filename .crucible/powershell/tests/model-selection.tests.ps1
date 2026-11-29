@@ -85,9 +85,9 @@ $results += Run-Test "Default map: grok tiers -> inherit, not a Claude slug" {
 }
 
 $results += Run-Test "Default map: antigravity tiers -> Gemini labels" {
-    Assert-Result "ag strong" ((Get-ConfiguredModel -Target 'antigravity' -Tier 'strong' -ProjectRoot $noCfgRoot) -eq 'Gemini 4 Neon (High)') "expected Gemini 4 Neon (High)"
-    Assert-Result "ag default" ((Get-ConfiguredModel -Target 'antigravity' -Tier 'default' -ProjectRoot $noCfgRoot) -eq 'Gemini 4 Hydrogen (High)') "expected Gemini 4 Hydrogen (High)"
-    Assert-Result "ag light" ((Get-ConfiguredModel -Target 'antigravity' -Tier 'light' -ProjectRoot $noCfgRoot) -eq 'Gemini 4 Hydrogen (Medium)') "expected Gemini 4 Hydrogen (Medium)"
+    Assert-Result "ag strong" ((Get-ConfiguredModel -Target 'antigravity' -Tier 'strong' -ProjectRoot $noCfgRoot) -eq 'Gemini 4 Carbon (High)') "expected Gemini 4 Carbon (High)"
+    Assert-Result "ag default" ((Get-ConfiguredModel -Target 'antigravity' -Tier 'default' -ProjectRoot $noCfgRoot) -eq 'Gemini 4 Neon (High)') "expected Gemini 4 Neon (High)"
+    Assert-Result "ag light" ((Get-ConfiguredModel -Target 'antigravity' -Tier 'light' -ProjectRoot $noCfgRoot) -eq 'Gemini 4 Hydrogen (High)') "expected Gemini 4 Hydrogen (High)"
 }
 
 $results += Run-Test "Empty tier (done phase) resolves to empty model; unknown target/tier degrade safely" {

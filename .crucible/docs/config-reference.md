@@ -184,9 +184,9 @@ models:
         model: gpt-6-luna
         effort: high
     antigravity:
-      strong: "Gemini 4 Neon (High)"
-      default: "Gemini 4 Hydrogen (High)"
-      light: "Gemini 4 Hydrogen (Medium)"
+      strong: "Gemini 4 Carbon (High)"
+      default: "Gemini 4 Neon (High)"
+      light: "Gemini 4 Hydrogen (High)"
     grok:
       strong: inherit
       default: inherit

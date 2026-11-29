@@ -873,7 +873,7 @@ function Get-ConfiguredModel {
     }
 
     $defaults = @{
-        antigravity = @{ strong = "Gemini 4 Neon (High)";   default = "Gemini 4 Hydrogen (High)";  light = "Gemini 4 Hydrogen (Medium)" }
+        antigravity = @{ strong = "Gemini 4 Carbon (High)"; default = "Gemini 4 Neon (High)"; light = "Gemini 4 Hydrogen (High)" }
         grok        = @{ strong = "inherit";                 default = "inherit";                  light = "inherit" }
     }
 
