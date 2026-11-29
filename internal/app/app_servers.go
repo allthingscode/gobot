@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"sync"
@@ -24,7 +25,7 @@ import (
 // StartDashboard starts the F-111 SSE dashboard server in a separate goroutine.
 // When authToken is empty the dashboard has no authentication, so it is bound to a
 // loopback interface only and a warning is logged; remote access requires a configured token.
-func StartDashboard(ctx context.Context, addr, authToken string, hub *dashboard.Hub, wg *sync.WaitGroup, startErr chan<- error) {
+func StartDashboard(ctx context.Context, addr, authToken string, hub *dashboard.Hub, wg *sync.WaitGroup, startErr chan<- error) (string, error) {
 	if authToken == "" {
 		bind := dashboardBindAddr(addr, authToken)
 		if bind != addr {
@@ -36,15 +37,26 @@ func StartDashboard(ctx context.Context, addr, authToken string, hub *dashboard.
 		}
 	}
 	srv := dashboard.NewServer(hub, addr, authToken)
+	listener, err := srv.Listen(ctx)
+	if err != nil {
+		reportStartupFailure(ctx, startErr, "dashboard", err)
+		return "", fmt.Errorf("start dashboard: %w", err)
+	}
+	if ctx.Err() != nil {
+		_ = listener.Close()
+		return "", fmt.Errorf("start dashboard: %w", ctx.Err())
+	}
+	actualAddr := listener.Addr().String()
 	wg.Add(1)
 	go func() {
 		defer RecoverWithStack("dashboard")
 		defer wg.Done()
-		if err := srv.ListenAndServe(ctx); err != nil {
+		if err := srv.Serve(ctx, listener); err != nil {
 			slog.Error("dashboard: failure", "err", err)
 			reportStartupFailure(ctx, startErr, "dashboard", err)
 		}
 	}()
+	return actualAddr, nil
 }
 
 // dashboardBindAddr returns the address the dashboard should bind to. When no auth token

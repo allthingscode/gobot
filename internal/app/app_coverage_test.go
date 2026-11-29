@@ -54,7 +54,9 @@ func TestStartDashboard(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	StartDashboard(ctx, "127.0.0.1:0", "", hub, &wg, nil)
+	if _, err := StartDashboard(ctx, "127.0.0.1:0", "", hub, &wg, nil); err != nil {
+		t.Fatal(err)
+	}
 	cancel()
 
 	done := make(chan struct{})
@@ -79,7 +81,9 @@ func TestStartDashboard_NoTokenForcesLoopback(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	StartDashboard(ctx, "0.0.0.0:0", "", hub, &wg, nil)
+	if _, err := StartDashboard(ctx, "0.0.0.0:0", "", hub, &wg, nil); err != nil {
+		t.Fatal(err)
+	}
 	cancel()
 
 	done := make(chan struct{})

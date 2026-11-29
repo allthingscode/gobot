@@ -66,7 +66,7 @@ func testStartupPublication(t *testing.T, name string, existing bool) {
 	if name == "bind" {
 		checkStartupBindFailure(t, ctx, cancel, cfg, r, start, &banner)
 	} else {
-		publishStartupReady(ctx, cfg, r, start, nil, &banner, 10*time.Millisecond)
+		publishStartupReady(ctx, cfg, r, start, nil, &banner, 10*time.Millisecond, "")
 	}
 	data, err := os.ReadFile(path)
 	if name != startupCaseReady && name != startupDisabled {
@@ -134,7 +134,7 @@ func checkStartupBindFailure(t *testing.T, ctx context.Context, cancel context.C
 		t.Fatal("gateway did not report bind error")
 	}
 	startErr <- cause
-	publishStartupReady(ctx, cfg, r, start, nil, banner, 10*time.Millisecond)
+	publishStartupReady(ctx, cfg, r, start, nil, banner, 10*time.Millisecond, "")
 	result := make(chan error, 1)
 	go func() { result <- waitForShutdown(ctx, cancel, &wg, startErr, r) }()
 	select {
@@ -163,7 +163,7 @@ func TestRecordStartupReady_LogsAndWritesMarker(t *testing.T) {
 
 	start := time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC)
 	ready := start.Add(1500 * time.Millisecond)
-	recordStartupReady(cfg, start, ready)
+	recordStartupReady(cfg, start, ready, true)
 
 	logged := buf.String()
 	for _, want := range []string{
@@ -204,7 +204,7 @@ func TestWriteStartupMarker_ClampsNegativeDurationAtCallSite(t *testing.T) {
 	start := time.Date(2026, 7, 7, 12, 0, 1, 0, time.UTC)
 	ready := start.Add(-time.Second)
 
-	recordStartupReady(cfg, start, ready)
+	recordStartupReady(cfg, start, ready, false)
 
 	data, err := os.ReadFile(filepath.Join(root, "workspace", "startup.json"))
 	if err != nil {
@@ -234,7 +234,7 @@ func TestRecordStartupReady_LogsMarkerWriteFailure(t *testing.T) {
 	cfg := &config.Config{Runtime: config.RuntimeConfig{StorageRoot: rootFile}}
 
 	now := time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC)
-	recordStartupReady(cfg, now, now)
+	recordStartupReady(cfg, now, now, false)
 
 	logged := buf.String()
 	if !strings.Contains(logged, "gobot: failed to persist startup time") {
@@ -263,7 +263,7 @@ func prepareStartupReadiness(name string, r *Readiness, cancel context.CancelFun
 	case "nil latch":
 		r = nil
 	}
-	if name == startupCaseCanceled || name == "ready canceled" || name == startupDisabled {
+	if name == startupCaseCanceled || name == "ready canceled" {
 		cancel()
 	}
 	return r

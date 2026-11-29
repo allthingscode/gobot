@@ -43,7 +43,9 @@ func TestStartDashboard_Coverage(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	t.Cleanup(func() { cancel(); wg.Wait() })
-	StartDashboard(ctx, addr, "", nil, &wg, nil)
+	if _, err := StartDashboard(ctx, addr, "", nil, &wg, nil); err != nil {
+		t.Fatal(err)
+	}
 	awaitCoverageHTTP(t, "http://"+addr+"/")
 	cancel()
 	wg.Wait()
