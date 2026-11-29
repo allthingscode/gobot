@@ -1,4 +1,4 @@
-<!-- prompt_version: groomer-sop-v8 -->
+<!-- prompt_version: groomer-sop-v9 -->
 # SOP: Grooming
 
 Before writing files, read the [Specialist Workspace SOP](specialist-workspace.md).
@@ -74,6 +74,7 @@ If the affected artifact is local-only, reclassify severity accordingly and desc
 ### Pass 4: Technical Specification & Definition of Ready Audit
 Audit existing active items to ensure they meet the Definition of Ready (valid YAML frontmatter, problem statement, proposed architecture, checkboxes for acceptance criteria, context/dependencies). Draft/complete the detailed spec file for the next item to be implemented. The spec MUST include:
 - Clear acceptance criteria (checkboxes)
+- For each acceptance criterion that relies on existing behaviour, the file and line that has it
 - All affected packages and files (under a `## Affected Files` or `## Scope` heading, used to validate `file_affinity`)
 - A proposed implementation strategy (enough for implementation to start without clarifying questions)
 - Any known risks or constraints
