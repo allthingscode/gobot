@@ -1,4 +1,4 @@
-<!-- prompt_version: groomer-sop-v9 -->
+<!-- prompt_version: groomer-sop-v10 -->
 # SOP: Grooming
 
 Before writing files, read the [Specialist Workspace SOP](specialist-workspace.md).
@@ -173,6 +173,8 @@ If there are no active items to implement:
 
 When a Research Gate produces only stub backlog rows (no implementation spec and no implementation work to dispatch), hand off directly to `verification` instead of `implementation`. This allows the Verification phase to validate BACKLOG.md structure and parent-task closure before Deployment finalizes the cycle.
 
+Before the handoff, add a `## Closure reason` section to the parent task's spec: the Research Gate decision, each stub filed with its ID, and what was deferred. Verification checks for it (`sops/verification.md`, Stub-Only Close-Out Checklist, item 3) and requests changes when it is missing.
+
 Write the handoff with `target_phase: "verification"` and **omit** `file_affinity` (no implementation scope). Do not pass `-PromptVersion`: `new-handoff.ps1` records the version from your session prompt.
 
 ```json
@@ -212,6 +214,7 @@ Before writing handoff.json, confirm:
 - [ ] Routing to: `implementation`, `research`, `done` (closure path), or `verification` (Stub-Only Close-Out only) - not to myself
 - [ ] If routing to `implementation`: `file_affinity` is populated, at the granularity the Research Gate approved (see Step 2)
 - [ ] If routing to `verification` (Stub-Only Close-Out): no `file_affinity` required; confirm no implementation spec was created
+- [ ] If routing to `verification` (Stub-Only Close-Out): the parent spec has a `## Closure reason` section
 - [ ] Spec file exists in `backlog/{type}/active/` with acceptance criteria (or stubs for Stub-Only Close-Out)
 - [ ] `BACKLOG.md` status is updated
 - [ ] Backlog validation script passes

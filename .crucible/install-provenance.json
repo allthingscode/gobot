@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "source_commit": "f2ed39f64a056bd249f2db4c636f61e0f094bc90",
+  "source_commit": "0600b5519aca64d14b3a48aa444aff7cbbec3fcf",
   "files": {
     "docs/agent-discovery.md": {
       "hash": "8867cdbfac9a02236c68b090a09b0a2f4b740de47caf8c00f864c58a1a9174c8",
@@ -991,8 +991,8 @@
       "base_hash": "630480afed58fc390898ee6245ea2f2dcee94ed051cf1ab4c323178a12dad135"
     },
     "sops/grooming.md": {
-      "hash": "4d9895379b7c9f2c3f57d30ade39a961daf52b569be86186c4f514359e9d26b9",
-      "base_hash": "4d9895379b7c9f2c3f57d30ade39a961daf52b569be86186c4f514359e9d26b9"
+      "hash": "c7fc859770ff084e849b4be4d85f09f0de3d03e4faedbdf63e0bd75b28129d95",
+      "base_hash": "c7fc859770ff084e849b4be4d85f09f0de3d03e4faedbdf63e0bd75b28129d95"
     },
     "sops/health-check.md": {
       "hash": "666c62db9a374b383da6a9b1481eb7c57c55c31f1e0cbf437a9ae7213eea45a3",
