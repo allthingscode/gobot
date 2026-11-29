@@ -92,7 +92,7 @@ func runHeartbeatSubtest(t *testing.T, tc struct {
 	hb := &HeartbeatRunner{
 		probes: &doctor.Probes{
 			ProbeTelegram: func(_ string) (string, error) { return "", tc.telegramErr },
-			ProbeGemini:   func(_ string) error { return tc.geminiErr },
+			ProbeGemini:   func(_, _ string) error { return tc.geminiErr },
 			ProbeGmail:    func(_ string) error { return tc.gmailErr },
 		},
 		sender:           sender,

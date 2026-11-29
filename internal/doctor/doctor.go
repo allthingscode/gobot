@@ -20,7 +20,7 @@ type Probes struct {
 	// Returns the bot @username on success.
 	ProbeTelegram func(token string) (username string, err error)
 	// ProbeGemini validates the Gemini API key with a minimal live call.
-	ProbeGemini func(apiKey string) error
+	ProbeGemini func(apiKey, model string) error
 	// ProbeGmail validates Gmail OAuth2 credentials can produce an access token.
 	// gmailSecretsPath is the directory containing token.json (e.g. secrets/gmail).
 	ProbeGmail func(gmailSecretsPath string) error
@@ -90,11 +90,11 @@ func printReport(results []Result) bool {
 }
 
 // geminiLiveChecks returns a Gemini live-probe result if a key is configured, otherwise nil.
-func geminiLiveChecks(key string, probe func(string) error, r func(Result, bool) Result) []Result {
+func geminiLiveChecks(key, model string, probe func(string, string) error, r func(Result, bool) Result) []Result {
 	if key == "" {
 		return nil
 	}
-	return []Result{r(checkGeminiLive(key, probe), false)}
+	return []Result{r(checkGeminiLive(key, model, probe), false)}
 }
 
 // GetResults performs all health checks and returns the results.
@@ -155,7 +155,7 @@ func GetResultsWithConfigDiagnostics(cfg *config.Config, probes *Probes, configD
 	}
 
 	// Only probe Gemini live if Gemini is actually configured.
-	checks = append(checks, geminiLiveChecks(geminiKey, p.ProbeGemini, r)...)
+	checks = append(checks, geminiLiveChecks(geminiKey, cfg.DefaultModel(), p.ProbeGemini, r)...)
 
 	// Add Resilience checks (F-054)
 	checks = append(checks, getResilienceResults(cfg, r)...)

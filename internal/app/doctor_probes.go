@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -10,7 +11,6 @@ import (
 	"github.com/mymmrac/telego"
 	"google.golang.org/genai"
 
-	"github.com/allthingscode/gobot/internal/config"
 	"github.com/allthingscode/gobot/internal/doctor"
 	"github.com/allthingscode/gobot/internal/integrations/google"
 	"github.com/allthingscode/gobot/internal/resilience"
@@ -19,6 +19,10 @@ import (
 // LiveProbesList returns doctor.Probes backed by real Telegram and Gemini API calls.
 // Used by cmdDoctor to validate live connectivity.
 func LiveProbesList() *doctor.Probes {
+	return liveProbesList(nil)
+}
+
+func liveProbesList(httpClient *http.Client) *doctor.Probes {
 	return &doctor.Probes{
 		ProbeTelegram: func(token string) (string, error) {
 			client, err := telego.NewBot(token)
@@ -35,7 +39,7 @@ func LiveProbesList() *doctor.Probes {
 			}
 			return "@" + self.Username, nil
 		},
-		ProbeGemini: func(apiKey string) error {
+		ProbeGemini: func(apiKey, model string) error {
 			retryErr := resilience.Do(context.Background(), resilience.RetryConfig{
 				MaxAttempts:  3,
 				InitialDelay: 500 * time.Millisecond,
@@ -47,14 +51,15 @@ func LiveProbesList() *doctor.Probes {
 				defer cancel()
 
 				client, err := genai.NewClient(ctx, &genai.ClientConfig{
-					APIKey:  apiKey,
-					Backend: genai.BackendGeminiAPI,
+					APIKey:     apiKey,
+					Backend:    genai.BackendGeminiAPI,
+					HTTPClient: httpClient,
 				})
 				if err != nil {
 					return fmt.Errorf("new genai client: %w", err)
 				}
 
-				_, err = client.Models.GenerateContent(ctx, config.DefaultGeminiModel,
+				_, err = client.Models.GenerateContent(ctx, model,
 					[]*genai.Content{{Parts: []*genai.Part{{Text: "ping"}}}},
 					nil,
 				)
