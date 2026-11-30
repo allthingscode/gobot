@@ -19,7 +19,7 @@ type startupMarker struct {
 	DurationMS int64     `json:"duration_ms"`
 }
 
-func recordStartupReady(cfg *config.Config, startupStart, readyAt time.Time) {
+func recordStartupReady(cfg *config.Config, startupStart, readyAt time.Time, dashboardEnabled bool) {
 	duration := readyAt.Sub(startupStart)
 	if duration < 0 {
 		duration = 0
@@ -29,7 +29,7 @@ func recordStartupReady(cfg *config.Config, startupStart, readyAt time.Time) {
 	slog.Info("gobot: startup ready",
 		"startup_ms", durationMS,
 		"gateway_enabled", cfg.Gateway.Enabled,
-		"dashboard_enabled", cfg.Gateway.WebAddr != "",
+		"dashboard_enabled", dashboardEnabled,
 	)
 
 	if err := writeStartupMarker(cfg.StorageRoot(), startupMarker{

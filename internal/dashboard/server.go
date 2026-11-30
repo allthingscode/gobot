@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -40,25 +41,43 @@ func (s *Server) handler() http.Handler {
 	return authMiddleware(s.authToken, mux)
 }
 
-// ListenAndServe starts the dashboard server and blocks until the context is cancelled.
+// ListenAndServe binds and serves the dashboard until cancellation.
 func (s *Server) ListenAndServe(ctx context.Context) error {
-	srv := &http.Server{
-		Addr:              s.addr,
-		Handler:           s.handler(),
-		ReadHeaderTimeout: 5 * time.Second,
+	listener, err := s.Listen(ctx)
+	if err != nil {
+		return err
 	}
+	return s.Serve(ctx, listener)
+}
 
-	//nolint:gosec // background context required for graceful shutdown
+// Listen binds the configured address and returns the listener to be served.
+func (s *Server) Listen(ctx context.Context) (net.Listener, error) {
+	var config net.ListenConfig
+	listener, err := config.Listen(ctx, "tcp", s.addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen dashboard: %w", err)
+	}
+	return listener, nil
+}
+
+// Serve owns listener and shuts it down when ctx is canceled.
+func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
+	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second}
+	done := make(chan struct{})
+	defer close(done)
+	//nolint:gosec // shutdown needs a fresh context after cancellation
 	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		select {
+		case <-ctx.Done():
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(shutdownCtx)
+		case <-done:
+		}
 	}()
-
-	slog.Info("dashboard: starting server", "addr", s.addr)
-	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
-		return fmt.Errorf("listen and serve: %w", err)
+	slog.Info("dashboard: starting server", "addr", listener.Addr().String())
+	if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
+		return fmt.Errorf("serve dashboard: %w", err)
 	}
 	return nil
 }

@@ -162,6 +162,7 @@ func runInitializedAgentLoop(ctx context.Context, cfg *config.Config, stack *Age
 	return runInitializedAgentLoopWithReady(ctx, cfg, stack, otelProvider, hub, tracer, tmgr, startupStart, api, nil)
 }
 
+//nolint:gocognit // coordinates the existing startup and shutdown lifecycle
 func runInitializedAgentLoopWithReady(ctx context.Context, cfg *config.Config, stack *AgentStack, otelProvider *observability.Provider, hub *dashboard.Hub, tracer *observability.DispatchTracer, tmgr *reporter.TemplateManager, startupStart time.Time, api *TgAPI, ready func(context.Context, *agent.SessionManager, *agent.SessionManager)) (runErr error) {
 	var wg sync.WaitGroup
 	// Derive a cancellable context so a critical subsystem failure can trigger
@@ -205,8 +206,13 @@ func runInitializedAgentLoopWithReady(ctx context.Context, cfg *config.Config, s
 			StartGateway(ctx, cfg, store, stack.MemStore, gateHandler, hub, &wg, startErr, readiness)
 		}
 
+		sseAddr := ""
 		if cfg.Gateway.WebAddr != "" && hub != nil {
-			StartDashboard(ctx, cfg.Gateway.WebAddr, cfg.Gateway.AuthToken, hub, &wg, startErr)
+			var err error
+			sseAddr, err = StartDashboard(ctx, cfg.Gateway.WebAddr, cfg.Gateway.AuthToken, hub, &wg, startErr)
+			if err != nil {
+				return waitForShutdown(ctx, cancel, &wg, startErr, readiness)
+			}
 		}
 
 		var b *bot.Bot
@@ -216,7 +222,7 @@ func runInitializedAgentLoopWithReady(ctx context.Context, cfg *config.Config, s
 			}
 		}
 
-		publishStartupReady(ctx, cfg, readiness, startupStart, api, os.Stdout, 2*time.Second)
+		publishStartupReady(ctx, cfg, readiness, startupStart, api, os.Stdout, 2*time.Second, sseAddr)
 
 		cronMgr = StartCron(ctx, cfg, stack, b, tmgr, tracer, &wg)
 		StartHeartbeat(ctx, cfg, cfg.TelegramToken(), alertSenderFromAPI(api), &wg)
@@ -288,8 +294,8 @@ func awaitReadyForBannerWithTimeout(ctx context.Context, cfg *config.Config, rea
 
 // publishStartupReady keeps the banner, metric and marker behind one readiness gate.
 // Subsystem errors remain buffered for waitForShutdown to classify and propagate.
-func publishStartupReady(ctx context.Context, cfg *config.Config, readiness *Readiness, startupStart time.Time, api *TgAPI, w io.Writer, timeout time.Duration) {
-	if !awaitReadyForBannerWithTimeout(ctx, cfg, readiness, timeout) {
+func publishStartupReady(ctx context.Context, cfg *config.Config, readiness *Readiness, startupStart time.Time, api *TgAPI, w io.Writer, timeout time.Duration, sseAddr string) {
+	if ctx.Err() != nil || !awaitReadyForBannerWithTimeout(ctx, cfg, readiness, timeout) {
 		return
 	}
 	readyAt := time.Now()
@@ -298,13 +304,13 @@ func publishStartupReady(ctx context.Context, cfg *config.Config, readiness *Rea
 			readyAt = readinessAt
 		}
 	}
-	recordStartupReady(cfg, startupStart, readyAt)
-	printStartupBannerTo(w, cfg, api)
+	recordStartupReady(cfg, startupStart, readyAt, sseAddr != "")
+	printStartupBannerTo(w, cfg, api, sseAddr)
 }
 
 const startupDisabled = "disabled"
 
-func printStartupBannerTo(w io.Writer, cfg *config.Config, api *TgAPI) {
+func printStartupBannerTo(w io.Writer, cfg *config.Config, api *TgAPI, sseAddr string) {
 	username := startupDisabled
 	if cfg.Channels.Telegram.Enabled && api != nil {
 		username = "@" + api.Username()
@@ -320,6 +326,12 @@ func printStartupBannerTo(w io.Writer, cfg *config.Config, api *TgAPI) {
 	fmt.Fprintf(w, "  Telegram:  %s\n", username)
 	fmt.Fprintf(w, "  Provider:  %s (%s)\n", cfg.DefaultProvider(), cfg.DefaultModel())
 	fmt.Fprintf(w, "  Dashboard: %s\n", dashAddr)
+	if sseAddr == "" {
+		sseAddr = startupDisabled
+	} else {
+		sseAddr = "http://" + sseAddr + "/"
+	}
+	fmt.Fprintf(w, "  SSE Dashboard: %s\n", sseAddr)
 	fmt.Fprintf(w, "  Storage:   %s\n", cfg.StorageRoot())
 }
 

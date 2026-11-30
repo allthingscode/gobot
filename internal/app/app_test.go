@@ -423,6 +423,7 @@ func TestRunAgentLoopTelegramConstruction(t *testing.T) {
 	}
 }
 
+//nolint:gocognit,cyclop // exercises complete offline startup scenarios
 func testTelegramStartupCase(t *testing.T, tc telegramStartupCase) {
 	t.Helper()
 	cfg := &config.Config{}
@@ -443,12 +444,12 @@ func testTelegramStartupCase(t *testing.T, tc telegramStartupCase) {
 			t.Fatal(err)
 		}
 	}
-	var logs bytes.Buffer
+	var logs synchronizedStartupBuffer
 	oldLogger := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(oldLogger) })
 	output := captureTelegramStartupOutput(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	t.Cleanup(cancel)
 	var stack *AgentStack
 	var api *TgAPI
@@ -458,8 +459,22 @@ func testTelegramStartupCase(t *testing.T, tc telegramStartupCase) {
 			api, _ = newPollingAPI(t)
 			api.username = "fixture_bot"
 		}
-		// Explicit cancellation permits a bounded full-loop completion without network.
-		cancel()
+		// Wait for publication before canceling the offline loop.
+		go func() {
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if _, err := os.Stat(marker); err == nil {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
 	} else {
 		// These would require runtime setup if the constructor failure were ignored.
 		cfg.Gateway.Enabled = true
@@ -639,4 +654,21 @@ func assertTelegramSuccessOutput(t *testing.T, enabled bool, stdout, logs string
 	if strings.Contains(logs, "drain timed out") {
 		t.Fatal("shutdown was not bounded cleanly")
 	}
+}
+
+// synchronizedStartupBuffer permits background poller logs while the test reads them.
+type synchronizedStartupBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *synchronizedStartupBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+func (b *synchronizedStartupBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
