@@ -67,7 +67,7 @@ func checkTelegram(token string, probe func(string) (string, error)) Result {
 
 // checkGeminiLive validates the Gemini API key with a live API call.
 // If probe is nil, only the presence of the key is verified.
-func checkGeminiLive(apiKey string, probe func(string) error) Result {
+func checkGeminiLive(apiKey, model string, probe func(string, string) error) Result {
 	if apiKey == "" {
 		return Result{
 			Name:        "gemini live",
@@ -79,15 +79,15 @@ func checkGeminiLive(apiKey string, probe func(string) error) Result {
 	if probe == nil {
 		return Result{Name: "gemini live", OK: true, Detail: "key present (live check skipped)"}
 	}
-	if err := probe(apiKey); err != nil {
+	if err := probe(apiKey, model); err != nil {
 		return Result{
 			Name:        "gemini live",
 			OK:          false,
-			Detail:      err.Error(),
-			Remediation: "Verify your Gemini API key and quota in Google AI Studio.",
+			Detail:      fmt.Sprintf("model %q: %s", model, strings.ReplaceAll(err.Error(), apiKey, "[redacted]")),
+			Remediation: "Verify your Gemini API key and quota in Google AI Studio; if the model is unavailable or cannot generate content, change agents.defaults.model.",
 		}
 	}
-	return Result{Name: "gemini live", OK: true, Detail: "model responded"}
+	return Result{Name: "gemini live", OK: true, Detail: fmt.Sprintf("model %q responded", model)}
 }
 
 // checkBrowser verifies browser availability based on the configured mode.

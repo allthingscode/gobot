@@ -311,24 +311,24 @@ func TestCheckTelegram_ProbeError(t *testing.T) {
 
 func TestCheckGeminiLive_NoKey(t *testing.T) {
 	t.Parallel()
-	r := checkGeminiLive("", nil)
-	if r.OK {
-		t.Error("expected OK=false for empty api key")
+	r := checkGeminiLive("", "model", nil)
+	if r.OK || r.Detail != "no api key" {
+		t.Error("expected missing-key failure")
 	}
 }
 
 func TestCheckGeminiLive_NoProbe(t *testing.T) {
 	t.Parallel()
-	r := checkGeminiLive("AIzaSy-test", nil)
-	if !r.OK {
-		t.Errorf("expected OK=true (skipped) for present key with no probe, got: %s", r.Detail)
+	r := checkGeminiLive("AIzaSy-test", "model", nil)
+	if !r.OK || r.Detail != "key present (live check skipped)" {
+		t.Errorf("expected skipped result for present key with no probe, got: %s", r.Detail)
 	}
 }
 
 func TestCheckGeminiLive_ProbeSuccess(t *testing.T) {
 	t.Parallel()
-	probe := func(_ string) error { return nil }
-	r := checkGeminiLive("AIzaSy-test", probe)
+	probe := func(_, _ string) error { return nil }
+	r := checkGeminiLive("AIzaSy-test", "model", probe)
 	if !r.OK {
 		t.Errorf("expected OK=true, got: %s", r.Detail)
 	}
@@ -336,8 +336,8 @@ func TestCheckGeminiLive_ProbeSuccess(t *testing.T) {
 
 func TestCheckGeminiLive_ProbeError(t *testing.T) {
 	t.Parallel()
-	probe := func(_ string) error { return errors.New("quota exceeded") }
-	r := checkGeminiLive("AIzaSy-test", probe)
+	probe := func(_, _ string) error { return errors.New("quota exceeded") }
+	r := checkGeminiLive("AIzaSy-test", "model", probe)
 	if r.OK {
 		t.Error("expected OK=false when probe returns error")
 	}

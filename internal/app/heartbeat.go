@@ -105,7 +105,7 @@ func (hb *HeartbeatRunner) probeTelegram() []probeResult {
 
 func (hb *HeartbeatRunner) probeGemini() []probeResult {
 	if hb.probes.ProbeGemini != nil && hb.apiKey != "" {
-		if err := hb.probes.ProbeGemini(hb.apiKey); err != nil {
+		if err := hb.probes.ProbeGemini(hb.apiKey, config.DefaultGeminiModel); err != nil {
 			return []probeResult{{"Gemini", err}}
 		}
 	}
