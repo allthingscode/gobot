@@ -273,6 +273,28 @@ Write-Host 'HANDOFF_PASSED'
         Assert-Result -Name "plain-text approval refuses handoff" -Condition ($exitCode -eq 1 -and -not $output.Contains("HANDOFF_PASSED")) -FailureMessage "expected exit 1, got $exitCode. Output: $output"
         Assert-Result -Name "plain-text refusal names required header and remedy" -Condition ($output.Contains("review_decision: APPROVED") -and $output.Contains("acceptance_criteria_met: true") -and $output.Contains("Add YAML frontmatter delimited by '---'")) -FailureMessage $output
     }
+    $results += Run-Test -Name "Item 423 conflicting acceptance criteria refuse deployment" -Body {
+        $caseRoot = Join-Path $tempRoot "conflicting-criteria"
+        $ctx = New-TestContext -TempRoot $caseRoot -TaskId "F-423"
+        $ctx.Handoff = [PSCustomObject]@{ task_id = "F-423"; source_phase = "verification"; target_phase = "deployment"; cumulative_handoff_count = 1 }
+        $verifyDir = Join-Path $ctx.SessionDir "F-423/verification"
+        New-Item -ItemType Directory -Path $verifyDir -Force | Out-Null
+        "---`nreview_decision: APPROVED`nacceptance_criteria_met: true`nacceptance_criteria_met: false`n---`n" | Set-Content -LiteralPath (Join-Path $verifyDir "review_report.md") -Encoding UTF8
+        $contextPath = Join-Path $caseRoot "context.xml"
+        $ctx | Export-Clixml -LiteralPath $contextPath
+        $libPath = $CRUCIBLE_LIB.Replace("'", "''")
+        $outputLines = @(Invoke-ExternalCommand -AsLines { & $pwshCmd -NoProfile -Command @"
+`$ErrorActionPreference = 'Stop'
+`$Quiet = `$true
+. '$libPath'
+`$ctx = Import-Clixml -LiteralPath '$($contextPath.Replace("'", "''"))'
+Test-CompletionArtifactGate -Context `$ctx
+Write-Host 'HANDOFF_PASSED'
+"@ 2>&1 })
+        $exitCode = $LASTEXITCODE
+        $output = $outputLines -join "`n"
+        Assert-Result -Name "conflicting criteria refuse handoff with original message" -Condition ($exitCode -eq 1 -and -not $output.Contains('HANDOFF_PASSED') -and $output.Contains("Review report YAML must have 'acceptance_criteria_met: true'.")) -FailureMessage $output
+    }
     # Item 228: body examples cannot supply fields missing from the first header.
     foreach ($reviewCase in @(
         @{ Name = "body approval example"; Text = "Review prose with an example:`n---`nreview_decision: APPROVED`nacceptance_criteria_met: true`n---`n" },

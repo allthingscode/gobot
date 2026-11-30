@@ -1,4 +1,4 @@
-<!-- prompt_version: deployment_prompt-v39 -->
+<!-- prompt_version: deployment_prompt-v41 -->
 Deployment: {task_id}
 
 {prev_session_summary}
@@ -24,7 +24,7 @@ See [pipeline policy](<{{crucible_root}}/docs/policy.md>) and the [deployment SO
 
 [Dependencies and session start](<{{crucible_root}}/sops/deployment.md#step-1---verify-task-dependencies-task_id>)
 [Commit hash and handoff](<{{crucible_root}}/sops/deployment.md#step-7---run-new-handoffps1--advance-pipeline>)
-[Gate reason rule](<{{crucible_root}}/sops/deployment.md#step-7---run-new-handoffps1--advance-pipeline>)
+At a clean deployment Human Gate, 1 alone accepts; Crucible records the evidence, including no outstanding NOT RUN checks. [Gate reason rule](<{{crucible_root}}/sops/deployment.md#step-7---run-new-handoffps1--advance-pipeline>)
 [Finalization boundary](<{{crucible_root}}/sops/deployment.md#step-6---do-not-finalize-the-task>)
 
 - [Quality Bar](<{{crucible_root}}/sops/deployment.md#quality-bar>) - required `task.md` checklist before handoff

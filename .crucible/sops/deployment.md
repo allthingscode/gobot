@@ -1,4 +1,4 @@
-<!-- prompt_version: operator-sop-v11 -->
+<!-- prompt_version: operator-sop-v13 -->
 # SOP: Deployment
 
 Before writing files, read the [Specialist Workspace SOP](specialist-workspace.md).
@@ -156,12 +156,12 @@ happen (or hide one that will).
 4) Abandon  - do not accept; stop the pipeline
 ```
 
-**Before recording the decision, ask:**
+**When a typed reason is required, ask:**
 > "In one sentence, describe the output quality or reason for this decision (e.g. 'Clean, all AC met' or 'Accepted but error handling was thin')."
 
-The reason is required for **every** outcome, including `accepted` and `abandoned`. Crucible refuses a reason that is empty or is exactly one of these stock phrases, ignoring case and surrounding spaces: `n/a`, `na`, `none`, `ok`, `looks good`, `looks good.`, `approved`, `accept`, `accepted`, `done`, `ship it`, `auto`. Any longer reason is recorded as the human's own, even one that starts with a stock phrase. Ask for a concrete reason, but do not tell the human that a longer one will be refused.
+A clean deployment Human Gate permits an empty reason for `accepted`; Crucible records the evidence with `reason_source: generated`. Otherwise a typed reason is required. Crucible refuses a typed reason that is exactly one of these stock phrases, ignoring case and surrounding spaces: `n/a`, `na`, `none`, `ok`, `looks good`, `looks good.`, `approved`, `accept`, `accepted`, `done`, `ship it`, `auto`. Any longer reason is recorded as the human's own, even one that starts with a stock phrase; surrounding whitespace is trimmed and the text is made ASCII-safe. A clean gate has no outstanding NOT RUN checks, no unanswered escalation, and Reviewer approval with zero blockers. Present the gate status; 1 alone accepts when clean. All other outcomes need a typed reason.
 
-Once you have the human's sentence, pass it to Crucible with `-GateReason`. Crucible records it in the decision and removes the pending file.
+Pass a required or volunteered sentence to Crucible with `-GateReason`. For a clean acceptance without a sentence, omit `-GateReason`. Crucible records the decision and removes the pending file.
 
 ```bash
 pwsh -ExecutionPolicy Bypass \

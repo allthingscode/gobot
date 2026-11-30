@@ -1,4 +1,4 @@
-<!-- prompt_version: groomer-sop-v10 -->
+<!-- prompt_version: groomer-sop-v11 -->
 # SOP: Grooming
 
 Before writing files, read the [Specialist Workspace SOP](specialist-workspace.md).
@@ -72,6 +72,7 @@ If the affected artifact is local-only, reclassify severity accordingly and desc
 
 
 ### Pass 4: Technical Specification & Definition of Ready Audit
+When the spec has the task build or write output in its worktree, direct that output to $CRUCIBLE_SCRATCH_DIR; any other ignored output keeps the worktree from being removed at Accept.
 Audit existing active items to ensure they meet the Definition of Ready (valid YAML frontmatter, problem statement, proposed architecture, checkboxes for acceptance criteria, context/dependencies). Draft/complete the detailed spec file for the next item to be implemented. The spec MUST include:
 - Clear acceptance criteria (checkboxes)
 - For each acceptance criterion that relies on existing behaviour, the file and line that has it

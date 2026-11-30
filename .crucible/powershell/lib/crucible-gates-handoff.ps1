@@ -18,6 +18,154 @@ if (-not (Test-Path -LiteralPath Function:Resolve-FilesystemPath)) { . (Join-Pat
 . (Join-Path $PSScriptRoot "worktree.ps1")
 . (Join-Path $PSScriptRoot "crucible-gates-wedge-report.ps1")
 
+function Get-SelectedTaskHandoff {
+    param([string]$TaskId, [string]$HandoffDir, [switch]$WarnMalformed)
+    $selected = $null
+    foreach ($directory in @($HandoffDir, (Join-Path $HandoffDir 'archived'))) {
+        if (-not (Test-Path -LiteralPath $directory)) { continue }
+        $candidates = @(Sort-HandoffFiles -Files @(Get-ChildItem -Path $directory -Filter ($TaskId + '-*.json')))
+        foreach ($candidate in $candidates) {
+            try {
+                $item = Get-Content -LiteralPath $candidate.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                if (-not ($item.PSObject.Properties['superseded'] -and $item.superseded -eq $true)) {
+                    # Intake will supersede duplicate transitions before selecting. Apply
+                    # the same winner rule without writing during the early gate check.
+                    if ($directory -eq $HandoffDir) {
+                        $key = $null
+                        try { $key = Get-HandoffDedupeKey -HandoffObj $item } catch {}
+                        if (-not [string]::IsNullOrEmpty($key)) {
+                            $winner = Get-CanonicalWinnerForKey -TaskId $TaskId -HandoffDir $HandoffDir -Key $key
+                            if ($null -ne $winner -and $winner.File.Name -ne $candidate.Name) { continue }
+                        }
+                    }
+                    $selected = $candidate
+                    break
+                }
+            } catch {
+                if ($WarnMalformed) {
+                    $kind = if ($directory -eq $HandoffDir) { 'candidate' } else { 'archived candidate' }
+                    Write-Quiet ("[HANDOFF] Warning: Could not parse $kind handoff: " + $candidate.Name) -ForegroundColor Yellow
+                }
+            }
+        }
+        if ($selected) { break }
+    }
+    return $selected
+}
+
+function Get-BootstrapSpecPlan {
+    param([string]$TaskId, [string]$BacklogDir, [string]$RepoRoot)
+    $typeDirs = @()
+    $specPath = Get-BacklogItemPathForTaskProjectRoot -Task $TaskId -ProjectRoot $RepoRoot
+    if (([string]::IsNullOrWhiteSpace($specPath) -or -not (Test-Path $specPath)) -and -not [string]::IsNullOrWhiteSpace($backlogDir)) {
+        $typeDir = if ($TaskId -match "^F-") {
+            "features"
+        } elseif ($TaskId -match "^B-") {
+            "bugs"
+        } elseif ($TaskId -match "^C-") {
+            "chores"
+        } else {
+            ""
+        }
+        $typeDirs = if ([string]::IsNullOrWhiteSpace($typeDir)) {
+            @("features", "bugs", "chores")
+        } else {
+            @($typeDir)
+        }
+        foreach ($dir in $typeDirs) {
+            $activeMatch = Get-BacklogSpecFiles -Task $TaskId -Directory (Join-Path $backlogDir ($dir + "/active")) | Select-Object -First 1
+            if ($null -ne $activeMatch) {
+                $specPath = $activeMatch.FullName
+                break
+            }
+            $rootMatch = Get-BacklogSpecFiles -Task $TaskId -Directory (Join-Path $backlogDir $dir) | Select-Object -First 1
+            if ($null -ne $rootMatch) {
+                $specPath = $rootMatch.FullName
+                break
+            }
+            $archivedMatch = Get-BacklogSpecFiles -Task $TaskId -Directory (Join-Path $backlogDir ($dir + "/archived")) -Recurse | Select-Object -First 1
+            if ($null -ne $archivedMatch) {
+                $specPath = $archivedMatch.FullName
+                break
+            }
+        }
+    }
+    return @{ SpecPath = $specPath; TypeDirs = $typeDirs }
+}
+
+# The ordered recovery candidates and timestamp comparison are shared by preview and intake.
+function Get-MisplacedHandoffRecoveryPlan {
+    param([string]$TaskId, [string]$SessionDir, [datetime]$SelectedTime)
+    $plan = @()
+    foreach ($relative in @('handoff.json', 'architect/handoff.json', 'reviewer/handoff.json', 'operator/handoff.json', 'groomer/handoff.json')) {
+        $path = Join-Path $SessionDir ($TaskId + '/' + $relative)
+        if (Test-Path -LiteralPath $path) {
+            $item = Get-Item -LiteralPath $path
+            if ($item.LastWriteTime -gt $SelectedTime) {
+                $plan += $item
+                $SelectedTime = $item.LastWriteTime
+            }
+        }
+    }
+    return $plan
+}
+
+function ConvertTo-NormalizedHandoff {
+    param($Handoff)
+    # Default missing optional counters to prevent StrictMode crash (Part C)
+    foreach ($counter in @("review_strike_count", "rebase_count", "handoff_retry_count", "cumulative_handoff_count")) {
+        if ($null -eq $handoff.PSObject.Properties[$counter]) {
+            $defaultVal = if ($counter -eq "cumulative_handoff_count") { 1 } else { 0 }
+            $handoff | Add-Member -MemberType NoteProperty -Name $counter -Value $defaultVal -Force
+        }
+    }
+
+    # legacy compat read of pre-rename event log / handoff
+    if (-not $handoff.PSObject.Properties["source_phase"] -and $handoff.PSObject.Properties["source_specialist"]) {
+        $legacy = $handoff.source_specialist.ToLowerInvariant()
+        $phase = if ($legacy -eq "groomer") { "grooming" }
+                 elseif ($legacy -eq "architect") { "implementation" }
+                 elseif ($legacy -eq "reviewer") { "verification" }
+                 elseif ($legacy -eq "operator") { "deployment" }
+                 elseif ($legacy -eq "researcher") { "research" }
+                 else { $legacy }
+        $handoff | Add-Member -MemberType NoteProperty -Name "source_phase" -Value $phase -Force
+    }
+    # legacy compat read of pre-rename event log / handoff
+    if (-not $handoff.PSObject.Properties["target_phase"] -and $handoff.PSObject.Properties["target_specialist"]) {
+        $legacy = $handoff.target_specialist.ToLowerInvariant()
+        $phase = if ($legacy -eq "groomer") { "grooming" }
+                 elseif ($legacy -eq "architect") { "implementation" }
+                 elseif ($legacy -eq "reviewer") { "verification" }
+                 elseif ($legacy -eq "operator") { "deployment" }
+                 elseif ($legacy -eq "researcher") { "research" }
+                 elseif ($legacy -eq "done") { "done" }
+                 else { $legacy }
+        $handoff | Add-Member -MemberType NoteProperty -Name "target_phase" -Value $phase -Force
+    }
+
+    return $handoff
+}
+
+function Get-InputHandoffForGateCheck {
+    param([string]$TaskId, [string]$HandoffDir, [string]$SessionDir, [string]$BacklogDir, [string]$RepoRoot, [datetime]$BootstrapTime)
+    $selected = Get-SelectedTaskHandoff -TaskId $TaskId -HandoffDir $HandoffDir
+    if ($selected) {
+        $selectedTime = $selected.LastWriteTime
+    } else {
+        $bootstrap = Get-BootstrapSpecPlan -TaskId $TaskId -BacklogDir $BacklogDir -RepoRoot $RepoRoot
+        if (-not $bootstrap.SpecPath -or -not (Test-Path -LiteralPath $bootstrap.SpecPath)) { return $null }
+        # Intake gives the bootstrap this same timestamp before running recovery.
+        $selectedTime = $BootstrapTime
+    }
+    $recovery = @(Get-MisplacedHandoffRecoveryPlan -TaskId $TaskId -SessionDir $SessionDir -SelectedTime $selectedTime)
+    if ($recovery.Count -gt 0) { $selected = $recovery[-1] }
+    if (-not $selected) {
+        return [pscustomobject]@{ source_phase = 'deployment'; target_phase = 'grooming'; reason = 'Initial task bootstrap'; cumulative_handoff_count = 1 }
+    }
+    try { return (ConvertTo-NormalizedHandoff -Handoff (Get-Content -LiteralPath $selected.FullName -Raw -Encoding UTF8 | ConvertFrom-Json)) } catch { return $null }
+}
+
 function Resolve-CrucibleInputHandoff {
     param([Parameter(Mandatory=$true)][hashtable]$Context)
 
@@ -40,75 +188,12 @@ function Resolve-CrucibleInputHandoff {
 
     if (-not [string]::IsNullOrEmpty($TaskId)) {
         # Scoped: find the latest non-superseded handoff for THIS task only
-        $taskCandidates = @(Get-ChildItem -Path $HANDOFF_DIR -Filter ($TaskId + "-*.json"))
-        $taskCandidates = @(Sort-HandoffFiles -Files $taskCandidates)
-        $latestHandoff = $null
-        foreach ($candidate in $taskCandidates) {
-            try {
-                $candidateObj = Get-Content -Path $candidate.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-                if (-not ($candidateObj.PSObject.Properties["superseded"] -and $candidateObj.superseded -eq $true)) {
-                    $latestHandoff = $candidate
-                    break
-                }
-            } catch {
-                Write-Quiet ("[HANDOFF] Warning: Could not parse candidate handoff: " + $candidate.Name) -ForegroundColor Yellow
-            }
-        }
-        if (-not $latestHandoff) {
-            # Check archived handoffs directory before auto-bootstrapping
-            $archivedHandoffDir = Join-Path $HANDOFF_DIR "archived"
-            if (Test-Path -LiteralPath $archivedHandoffDir) {
-                $archivedCandidates = @(Get-ChildItem -Path $archivedHandoffDir -Filter ($TaskId + "-*.json"))
-                $archivedCandidates = @(Sort-HandoffFiles -Files $archivedCandidates)
-                foreach ($candidate in $archivedCandidates) {
-                    try {
-                        $candidateObj = Get-Content -Path $candidate.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-                        if (-not ($candidateObj.PSObject.Properties["superseded"] -and $candidateObj.superseded -eq $true)) {
-                            $latestHandoff = $candidate
-                            break
-                        }
-                    } catch {
-                        Write-Quiet ("[HANDOFF] Warning: Could not parse archived candidate handoff: " + $candidate.Name) -ForegroundColor Yellow
-                    }
-                }
-            }
-        }
+        $latestHandoff = Get-SelectedTaskHandoff -TaskId $TaskId -HandoffDir $HANDOFF_DIR -WarnMalformed
         if (-not $latestHandoff) {
             # Auto-bootstrap initial tasks
-            $specPath = Get-BacklogItemPathForTaskProjectRoot -Task $TaskId -ProjectRoot $(if ($Context.ContainsKey("RepoRoot")) { $Context.RepoRoot } else { "" })
-            if (([string]::IsNullOrWhiteSpace($specPath) -or -not (Test-Path $specPath)) -and -not [string]::IsNullOrWhiteSpace($backlogDir)) {
-                $typeDir = if ($TaskId -match "^F-") {
-                    "features"
-                } elseif ($TaskId -match "^B-") {
-                    "bugs"
-                } elseif ($TaskId -match "^C-") {
-                    "chores"
-                } else {
-                    ""
-                }
-                $typeDirs = if ([string]::IsNullOrWhiteSpace($typeDir)) {
-                    @("features", "bugs", "chores")
-                } else {
-                    @($typeDir)
-                }
-                foreach ($dir in $typeDirs) {
-                    $activeMatch = Get-BacklogSpecFiles -Task $TaskId -Directory (Join-Path $backlogDir ($dir + "/active")) | Select-Object -First 1
-                    if ($null -ne $activeMatch) {
-                        $specPath = $activeMatch.FullName
-                        break
-                    }
-                    $rootMatch = Get-BacklogSpecFiles -Task $TaskId -Directory (Join-Path $backlogDir $dir) | Select-Object -First 1
-                    if ($null -ne $rootMatch) {
-                        $specPath = $rootMatch.FullName
-                        break
-                    }
-                    $archivedMatch = Get-BacklogSpecFiles -Task $TaskId -Directory (Join-Path $backlogDir ($dir + "/archived")) -Recurse | Select-Object -First 1
-                    if ($null -ne $archivedMatch) {
-                        $specPath = $archivedMatch.FullName
-                        break
-                    }
-                }
-            }
+            $specPlan = Get-BootstrapSpecPlan -TaskId $TaskId -BacklogDir $backlogDir -RepoRoot $(if ($Context.ContainsKey("RepoRoot")) { $Context.RepoRoot } else { "" })
+            $specPath = $specPlan.SpecPath
+            $typeDirs = $specPlan.TypeDirs
             if ($specPath -and (Test-Path $specPath)) {
                 $targetPhase = "grooming"
                 $null = Get-SpecIdentity -SpecPath $specPath -DefaultPriority P2 -Validate
@@ -153,6 +238,9 @@ function Resolve-CrucibleInputHandoff {
                     (New-Object System.Text.UTF8Encoding $false)
                 )
 
+                if ($Context.ContainsKey("BootstrapSelectionTime")) {
+                    (Get-Item -LiteralPath $bootstrapFile).LastWriteTime = $Context.BootstrapSelectionTime
+                }
                 $latestHandoff = Get-Item $bootstrapFile
                 $Context.IsBootstrap = $true
                 Write-Quiet "[INIT] No handoff found for task $TaskId; auto-bootstrapped initial handoff from deployment to $targetPhase at $bootstrapFile" -ForegroundColor Green
@@ -204,24 +292,14 @@ function Restore-MisplacedHandoff {
     $TaskId = $Context.TaskId
     if ([string]::IsNullOrEmpty($TaskId)) { return }
     $sessionDir = $Context.SessionDir
-    $misplacedPaths = @(
-        (Join-Path $sessionDir "$TaskId/handoff.json"),
-        (Join-Path $sessionDir "$TaskId/architect/handoff.json"),
-        (Join-Path $sessionDir "$TaskId/reviewer/handoff.json"),
-        (Join-Path $sessionDir "$TaskId/operator/handoff.json"),
-        (Join-Path $sessionDir "$TaskId/groomer/handoff.json")
-    )
-    foreach ($mp in $misplacedPaths) {
-        if (Test-Path $mp) {
-            $mpItem = Get-Item $mp
-            if ($mpItem.LastWriteTime -gt $Context.LatestHandoff.LastWriteTime) {
-                Write-Host "[WARN] Misplaced handoff at $mp (newer than active handoff) - agent wrote to wrong location. Auto-recovering by moving to handoffs directory." -ForegroundColor Yellow
-                $timestamp = Get-UtcFileTimestamp
-                $newPath = Join-Path $Context.HandoffDir "$TaskId-$timestamp.json"
-                Move-Item -Path $mp -Destination $newPath -Force
-                $Context.LatestHandoff = Get-Item $newPath
-            }
-        }
+    $recovery = @(Get-MisplacedHandoffRecoveryPlan -TaskId $TaskId -SessionDir $sessionDir -SelectedTime $Context.LatestHandoff.LastWriteTime)
+    foreach ($item in $recovery) {
+        $mp = $item.FullName
+        Write-Host "[WARN] Misplaced handoff at $mp (newer than active handoff) - agent wrote to wrong location. Auto-recovering by moving to handoffs directory." -ForegroundColor Yellow
+        $timestamp = Get-UtcFileTimestamp
+        $newPath = Join-Path $Context.HandoffDir "$TaskId-$timestamp.json"
+        Move-Item -Path $mp -Destination $newPath -Force
+        $Context.LatestHandoff = Get-Item $newPath
     }
 }
 
@@ -248,37 +326,7 @@ function Read-CrucibleHandoffContext {
         $handoffRaw = Get-Content $handoffFile -Raw -Encoding UTF8
         $handoff = $handoffRaw | ConvertFrom-Json
 
-        # Default missing optional counters to prevent StrictMode crash (Part C)
-        foreach ($counter in @("review_strike_count", "rebase_count", "handoff_retry_count", "cumulative_handoff_count")) {
-            if ($null -eq $handoff.PSObject.Properties[$counter]) {
-                $defaultVal = if ($counter -eq "cumulative_handoff_count") { 1 } else { 0 }
-                $handoff | Add-Member -MemberType NoteProperty -Name $counter -Value $defaultVal -Force
-            }
-        }
-
-        # legacy compat read of pre-rename event log / handoff
-        if (-not $handoff.PSObject.Properties["source_phase"] -and $handoff.PSObject.Properties["source_specialist"]) {
-            $legacy = $handoff.source_specialist.ToLowerInvariant()
-            $phase = if ($legacy -eq "groomer") { "grooming" }
-                     elseif ($legacy -eq "architect") { "implementation" }
-                     elseif ($legacy -eq "reviewer") { "verification" }
-                     elseif ($legacy -eq "operator") { "deployment" }
-                     elseif ($legacy -eq "researcher") { "research" }
-                     else { $legacy }
-            $handoff | Add-Member -MemberType NoteProperty -Name "source_phase" -Value $phase -Force
-        }
-        # legacy compat read of pre-rename event log / handoff
-        if (-not $handoff.PSObject.Properties["target_phase"] -and $handoff.PSObject.Properties["target_specialist"]) {
-            $legacy = $handoff.target_specialist.ToLowerInvariant()
-            $phase = if ($legacy -eq "groomer") { "grooming" }
-                     elseif ($legacy -eq "architect") { "implementation" }
-                     elseif ($legacy -eq "reviewer") { "verification" }
-                     elseif ($legacy -eq "operator") { "deployment" }
-                     elseif ($legacy -eq "researcher") { "research" }
-                     elseif ($legacy -eq "done") { "done" }
-                     else { $legacy }
-            $handoff | Add-Member -MemberType NoteProperty -Name "target_phase" -Value $phase -Force
-        }
+        $handoff = ConvertTo-NormalizedHandoff -Handoff $handoff
 
         if (-not $handoff.PSObject.Properties["prompt_version"]) {
             $handoff | Add-Member -MemberType NoteProperty -Name "prompt_version" -Value "1.0.0" -Force

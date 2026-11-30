@@ -296,6 +296,22 @@ $budgetCeilings = Get-BudgetCeilings
 $ceiling = 0
 $promptText = ""
 
+# Refuse unrecordable decisions before any pipeline writes.
+$bootstrapSelectionTime = $null
+if ($Init -and -not [string]::IsNullOrEmpty($TaskId) -and
+    ($PSBoundParameters.ContainsKey('GateOutcome') -or $PSBoundParameters.ContainsKey('GateReason'))) {
+    $bootstrapSelectionTime = [datetime]::Now
+    $gateHandoff = Get-InputHandoffForGateCheck -TaskId $TaskId -HandoffDir $HANDOFF_DIR -SessionDir $sessionDir -BacklogDir $backlogDir -RepoRoot $REPO_ROOT -BootstrapTime $bootstrapSelectionTime
+    if ($null -ne $gateHandoff) {
+        $source = if ($gateHandoff.PSObject.Properties['source_phase']) { [string]$gateHandoff.source_phase } else { '' }
+        $targetPhase = if ($gateHandoff.PSObject.Properties['target_phase']) { [string]$gateHandoff.target_phase } else { '' }
+        if ($source -and $targetPhase -and -not (Test-PendingHumanGate -Handoff $gateHandoff -HandoffDir $HANDOFF_DIR -GateOutcome $GateOutcome)) {
+            [Console]::Error.WriteLine("Error: No gate is pending for handoff $source -> $targetPhase; -GateOutcome or -GateReason cannot be recorded there.")
+            exit 1
+        }
+    }
+}
+
 # When $TaskId is provided, log to per-task file; otherwise global.
 if (-not [string]::IsNullOrEmpty($TaskId)) {
     $LOG_FILE = Join-Path $sessionDir ($TaskId + "/pipeline.log.jsonl")
@@ -449,6 +465,7 @@ function Check-Dependencies {
     }
 }
 
+if ($null -ne $bootstrapSelectionTime) { $crucibleContext.BootstrapSelectionTime = $bootstrapSelectionTime }
 Resolve-CrucibleInputHandoff -Context $crucibleContext
 Restore-MisplacedHandoff -Context $crucibleContext
 $latestHandoff = $crucibleContext.LatestHandoff

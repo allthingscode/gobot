@@ -2796,6 +2796,93 @@ Write-Host 'CALLER_CONTINUED'
             -FailureMessage "a refused outcome still wrote to the event log or circuit-breaker history"
     }
 
+    # Item 423: exercise both intake paths with actual evidence files.
+    foreach ($entryPath in @("CLI", "file")) {
+        foreach ($scenario in @("clean", "answered", "not-run", "blocker", "escalation", "escalation-eof", "retired-not-run", "grooming", "reject", "typed")) {
+            $results += Run-Test -Name "Item 423 $entryPath $scenario decision" -Body {
+                $root = Join-Path $tempRoot "item423-$entryPath-$scenario"
+                $ctx = New-TestContext -TempRoot $root -TaskId "F-423"
+                $phase = if ($scenario -eq "grooming") { "grooming" } else { "deployment" }
+                $outcome = if ($scenario -eq "reject") { "rejected" } else { "accepted" }
+                $reason = if ($scenario -eq "typed") { ("  The reviewer" + [char]0x2019 + "s evidence meets the criteria.  ") } else { "" }
+                $ctx.Handoff = [PSCustomObject]@{ task_id = "F-423"; source_phase = $phase; target_phase = "done" }
+                $ctx.GateOutcome = if ($entryPath -eq "CLI") { $outcome } else { $null }
+                $ctx.GateReason = $reason
+                $gateDir = Join-Path $ctx.SessionDir "global/gate_decisions"
+                $reviewDir = Join-Path $ctx.SessionDir "F-423/verification"
+                New-Item -ItemType Directory -Path $gateDir, $reviewDir -Force | Out-Null
+                $blockers = if ($scenario -eq "blocker") { 1 } else { 0 }
+                "---`nreview_decision: APPROVED`nacceptance_criteria_met: true`nblocker_count: $blockers`n---`n" | Set-Content -LiteralPath (Join-Path $reviewDir "review_report.md") -Encoding utf8
+                if ($scenario -eq "not-run") { "integration check: unavailable" | Set-Content -LiteralPath (Join-Path $reviewDir "checks-not-run.txt") -Encoding utf8 }
+                if ($scenario -eq "escalation") { "### ESCALATION`nA decision is needed.`n" | Set-Content -LiteralPath (Join-Path $reviewDir "task.md") -Encoding utf8 }
+                if ($scenario -eq "escalation-eof") {
+                    $taskPath = Join-Path $reviewDir "task.md"
+                    Set-Content -LiteralPath $taskPath -Value "### ESCALATION" -NoNewline -Encoding utf8
+                    $unanswered = @(Get-UnansweredGateEscalations -SessionDir $ctx.SessionDir -TaskId "F-423")
+                    Assert-Result -Name "EOF escalation is reported unanswered" -Condition ($unanswered.Count -eq 1 -and $unanswered[0] -eq $taskPath) -FailureMessage "EOF escalation was not reported"
+                }
+                if ($scenario -eq "retired-not-run") {
+                    "[retired 2020-01-01T00:00:00Z] integration check: unavailable | reason: replaced by manual review" | Set-Content -LiteralPath (Join-Path $reviewDir "checks-not-run-retired.txt") -Encoding utf8
+                    Assert-Result -Name "retired history exists with no active entries" -Condition (@(Get-ChecksNotRunRetired -SessionDir $ctx.SessionDir -TaskId "F-423").Count -eq 1 -and @(Get-ChecksNotRun -SessionDir $ctx.SessionDir -TaskId "F-423").Count -eq 0) -FailureMessage "retired fixture was not read"
+                }
+                if ($scenario -eq "answered") { "### ESCALATION`nA question.`nDecision: proceed.`n" | Set-Content -LiteralPath (Join-Path $reviewDir "task.md") -Encoding utf8 }
+                $pendingPath = Join-Path $gateDir "gate_decision_F-423_pending.json"
+                if ($entryPath -eq "file") { @{ outcome = $outcome; reason = $reason } | ConvertTo-Json | Set-Content -LiteralPath $pendingPath -Encoding utf8 }
+                $contextPath = Join-Path $root "context.json"
+                $ctx | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $contextPath -Encoding utf8
+                $actionMarker = Join-Path $root "action.txt"
+                $scriptPath = Join-Path $root "run.ps1"
+                $libPath = $CRUCIBLE_LIB.Replace("'", "''")
+                @"
+`$ErrorActionPreference = 'Stop'
+`$Quiet = `$true
+. '$libPath'
+function Invoke-HumanGateAction { Set-Content -LiteralPath '$actionMarker' -Value 'called' }
+function Get-GateReviewRange { return @{ BaseSha = 'base'; BranchSha = 'branch' } }
+`$ctx = Get-Content -LiteralPath '$contextPath' -Raw | ConvertFrom-Json -AsHashtable
+Push-Location '$root'
+try { Invoke-HumanGate -Context `$ctx } finally { Pop-Location }
+"@ | Set-Content -LiteralPath $scriptPath -Encoding utf8
+                $run = Invoke-ExternalCommand { & $pwshCmd -NoProfile -File $scriptPath }
+                $text = $run.Output -join "`n"
+                $records = @(Get-ChildItem -LiteralPath $gateDir -Filter "F-423-*.json")
+                if ($scenario -in @("clean", "answered", "retired-not-run", "typed")) {
+                    Assert-Result -Name "decision is recorded and dispatched" -Condition ($run.ExitCode -eq 0 -and $records.Count -eq 1 -and (Test-Path -LiteralPath $actionMarker)) -FailureMessage $text
+                    $record = Get-Content -LiteralPath $records[0].FullName -Raw | ConvertFrom-Json
+                    if ($scenario -in @("clean", "answered", "retired-not-run")) {
+                        Assert-Result -Name "generated reason records its evidence" -Condition ($null -ne $record.PSObject.Properties["reason_source"] -and $record.reason_source -eq "generated" -and $record.reason -match 'Reviewer.*0 blocker' -and $record.reason -match 'review_report\.md' -and $record.reason -match 'checks' -and $record.reason -match 'no unanswered escalation' -and $record.reason -match 'did not review') -FailureMessage ($record | ConvertTo-Json)
+                        if ($scenario -eq "retired-not-run") {
+                            Assert-Result -Name "retired check reason states only outstanding status" -Condition ($record.reason -match 'no outstanding NOT RUN checks' -and $record.reason -notmatch 'checks ran') -FailureMessage $record.reason
+                        }
+                    } else {
+                        Assert-Result -Name "typed reason and source are recorded" -Condition ($null -ne $record.PSObject.Properties["reason_source"] -and $record.reason_source -eq "human" -and $record.reason -ceq "The reviewer's evidence meets the criteria.") -FailureMessage ($record | ConvertTo-Json)
+                    }
+                } else {
+                    Assert-Result -Name "ineligible decision is refused before dispatch" -Condition ($run.ExitCode -ne 0 -and $records.Count -eq 0 -and -not (Test-Path -LiteralPath $actionMarker)) -FailureMessage $text
+                    $expected = switch ($scenario) { "not-run" { 'NOT RUN check' } "blocker" { 'Reviewer.*blocker' } "escalation" { 'unanswered escalation' } "escalation-eof" { 'unanswered escalation.*task\.md' } "grooming" { 'no independent review precedes' } "reject" { 'reason' } }
+                    Assert-Result -Name "refusal identifies the cause" -Condition ($text -match $expected) -FailureMessage $text
+                }
+            }
+        }
+    }
+
+    $results += Run-Test -Name "Item 423 deployment rework menu agrees with empty acceptance" -Body {
+        $root = Join-Path $tempRoot "item423-menu-rework"
+        $ctx = New-TestContext -TempRoot $root -TaskId "F-423M"
+        $ctx.Handoff = [PSCustomObject]@{ task_id = "F-423M"; source_phase = "deployment"; target_phase = "implementation" }
+        $reviewDir = Join-Path $ctx.SessionDir "F-423M/verification"
+        $gateDir = Join-Path $ctx.SessionDir "global/gate_decisions"
+        New-Item -ItemType Directory -Path $reviewDir, $gateDir -Force | Out-Null
+        "---`nreview_decision: APPROVED`nacceptance_criteria_met: true`nblocker_count: 0`n---`n" | Set-Content -LiteralPath (Join-Path $reviewDir "review_report.md") -Encoding utf8
+        $menuPath = Join-Path $root "menu.txt"
+        Write-GatePendingSurface -Context $ctx -RepoRoot $root -SessionDir $ctx.SessionDir -TaskId "F-423M" -PendingFilePath $menuPath -TaskBranchExists $false -NoCodeReviewHint "No code changes" -AcceptDesc "accept the work"
+        $menu = Get-Content -LiteralPath $menuPath -Raw
+        $decision = [PSCustomObject]@{ outcome = "accepted"; reason = "" }
+        $recordPath = Write-HumanGateDecision -Context $ctx -Decision $decision -ProjectRoot $root -SessionCycleId "test"
+        $record = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
+        Assert-Result -Name "menu and accepted decision both identify a clean gate" -Condition ($menu -match 'Gate is clean: 1 alone accepts' -and $record.reason_source -eq 'generated') -FailureMessage ("Menu: " + $menu + " Record: " + ($record | ConvertTo-Json))
+    }
+
     # TODO item 192: drive both entry paths, since testing the predicate alone cannot
     # catch a filled decision file bypassing it. The action marker catches dispatch
     # even when there is no task branch or backlog for the action to change.

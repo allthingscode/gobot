@@ -118,7 +118,7 @@ Transitions across the "Trust Boundary" require a formal human decision.
 - **Research Gate**: Researcher findings MUST be presented to and approved by a human before a Groomer spec is written.
 - **Human Gate (Operator)**: Every completed task must be accepted by a human.
     - **Outcomes**: `accepted` (approve and pause), `rejected` (rework), `redirected` (approve and jump to a specific task), `abandoned` (do not accept; stop).
-    - **Mandate**: Every decision requires a specific, non-placeholder reason.
+    - **Mandate**: A clean Human Gate after deployment may accept without a typed reason. Crucible records the evidence and `reason_source: generated`; a typed reason records `reason_source: human`. Clean means no outstanding NOT RUN checks, no unanswered escalation, and Reviewer approval with zero blockers. All other decisions require a specific, non-placeholder typed reason. Grooming closure requires one because no independent review precedes it.
 
 ## 4. Reviewer Verification Checklist (MANDATORY)
 

@@ -1,4 +1,4 @@
-<!-- prompt_version: orchestrator-sop-v8 -->
+<!-- prompt_version: orchestrator-sop-v9 -->
 # SOP: Orchestrator
 
 **Platform note:** Commands use `pwsh` (PowerShell 7+). Windows PowerShell 5.1 is not supported.
@@ -63,7 +63,7 @@ These transitions always fire a gate that blocks the loop. They are not conditio
 | Transition | Gate Type | What You Do |
 |---|---|---|
 | research -> grooming | **Research Gate** | Present findings verbatim. Wait for human approval on each action. |
-| deployment -> (next cycle) | **Human Gate** | Present outcome menu. Wait for numbered choice + reason. Session ends. |
+| deployment -> (next cycle) | **Human Gate** | Present outcome menu and its clean status. Wait for a numbered choice and any required reason. Session ends. |
 | Any circuit breaker | **Circuit Breaker Gate** | Present blocker. Wait for human direction. Do not resolve autonomously. |
 
 ### Circuit Breaker Thresholds & Budget Tiers
@@ -235,18 +235,20 @@ Changes ({base_sha}..{branch_sha}):
 [the full diff in a ```diff block when it is about 150 lines or fewer]
 Review command: git -C "{project_root}" diff {base_sha}..{branch_sha}
 
+Gate status: {the clean status from gate_pending.txt, verbatim}
+
 Choose an outcome:
   1) Accept     - {the Accept line from gate_pending.txt, verbatim; it states whether the merge also publishes to origin}
   2) Reject     - something is wrong; send back for rework
   3) Redirect   - accept this item and go work on {specific item} next
   4) Abandon    - do not accept; stop the pipeline entirely
 
-Your choice + reason (required):
+Your choice + reason (required except for a clean deployment acceptance):
 ```
 
 Take `base_sha` and `branch_sha` from `.crucible/session/global/gate_decisions/gate_decision_{task_id}_pending.json`. Always show the changes. The human cannot approve what they have not seen, and once the gate accepts, the task branch is deleted. For a diff longer than about 150 lines, show the stat and the review command, and point to the visual diff option in `gate_pending.txt`.
 
-Wait for a numbered choice and a reason. Record the gate decision:
+Wait for a numbered choice. At a clean deployment Human Gate, 1 alone accepts; omit `-GateReason` and Crucible records the evidence, including that there are no outstanding NOT RUN checks. A non-clean acceptance and every rejection, redirection or abandonment require a typed reason. Grooming closure also requires one because no independent review precedes it. Record the gate decision:
 
 ```powershell
 pwsh -ExecutionPolicy Bypass -File "{{crucible_root}}/powershell/crucible.ps1" `

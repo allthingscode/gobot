@@ -265,6 +265,45 @@ function Get-HumanGateOutcomes {
     return @("accepted", "rejected", "redirected", "abandoned")
 }
 
+function Get-UnansweredGateEscalations {
+    param([string]$SessionDir, [string]$TaskId)
+    $taskDir = Join-Path $SessionDir $TaskId
+    if (-not (Test-Path -LiteralPath $taskDir -PathType Container)) { return }
+    foreach ($phase in @(Get-ChildItem -LiteralPath $taskDir -Directory -ErrorAction Stop)) {
+        $path = Join-Path $phase.FullName 'task.md'
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $content = Get-Content -LiteralPath $path -Raw -Encoding UTF8 -ErrorAction Stop
+        foreach ($section in [regex]::Matches($content, '(?ms)^### ESCALATION[ \t]*(?:\r?\n|\z)(.*?)(?=^#{1,3}[ \t]|\z)')) {
+            if ($section.Groups[1].Value -notmatch '(?m)^[ \t]*Decision:[ \t]*\S') { $path }
+        }
+    }
+}
+
+function Get-HumanGateCleanEvidence {
+    param([hashtable]$Context)
+    $handoff = $Context.Handoff
+    $problems = @()
+    $checks = @(Get-ChecksNotRun -SessionDir $Context.SessionDir -TaskId $handoff.task_id)
+    if ($checks.Count -gt 0) { $problems += 'NOT RUN check: ' + ($checks -join '; ') }
+    $escalations = @(Get-UnansweredGateEscalations -SessionDir $Context.SessionDir -TaskId $handoff.task_id)
+    if ($escalations.Count -gt 0) { $problems += 'unanswered escalation: ' + ($escalations -join '; ') }
+    $reportPath = Join-Path $Context.SessionDir ($handoff.task_id + '/verification/review_report.md')
+    $review = Get-ReviewReportEvidence -Path $reportPath
+    if (-not $review.Exists -or -not $review.HasHeader -or $review.Decision -ne 'APPROVED' -or $null -eq $review.BlockerCount -or $review.BlockerCount -ne 0) {
+        $problems += 'Reviewer approval with 0 blockers is not established: ' + $reportPath
+    }
+    return [pscustomobject]@{ Clean = ($problems.Count -eq 0); Problems = $problems; ReviewPath = $reportPath }
+}
+
+function Get-HumanGateCleanAcceptance {
+    param([hashtable]$Context, [string]$GateOutcome)
+    if (-not $Context.ContainsKey('Handoff') -or $null -eq $Context.Handoff -or $Context.Handoff.source_phase -ne 'deployment') { return $null }
+    $handoffDir = if ($Context.ContainsKey('HandoffDir')) { [string]$Context.HandoffDir } else { '' }
+    $bootstrap = if ($Context.ContainsKey('IsBootstrap')) { [Nullable[bool]]$Context.IsBootstrap } else { $null }
+    if (-not (Test-PendingHumanGate -Handoff $Context.Handoff -HandoffDir $handoffDir -GateOutcome $GateOutcome -IsBootstrap $bootstrap)) { return $null }
+    return Get-HumanGateCleanEvidence -Context $Context
+}
+
 function Assert-GateReason {
     # TODO item 192: check both input paths before recording or acting on a decision.
     # A refusal names where the reason came from, so a human who filled the pending file is
@@ -369,7 +408,21 @@ function Write-HumanGateDecision {
         if ((Get-HumanGateOutcomes) -notcontains $Decision.outcome) {
             throw ("Unrecognized gate outcome '" + $Decision.outcome + "'. Expected one of: " + ((Get-HumanGateOutcomes) -join ", ") + ".")
         }
-        $reason = if ($Decision.PSObject.Properties["reason"]) { [string]$Decision.reason } else { "" }
+        $reason = if ($Decision.PSObject.Properties["reason"]) { (ConvertTo-AsciiSafeText -Text ([string]$Decision.reason)).Trim() } else { "" }
+        $reasonSource = 'human'
+        if ([string]::IsNullOrWhiteSpace($reason) -and $Decision.outcome -eq 'accepted') {
+            $evidence = Get-HumanGateCleanAcceptance -Context $Context -GateOutcome $Decision.outcome
+            if ($null -ne $evidence) {
+                if ($evidence.Clean) {
+                    $reason = "Accepted on the evidence: Reviewer approved with 0 blockers ($($evidence.ReviewPath)); no outstanding NOT RUN checks; no unanswered escalation; the human did not review the code."
+                    $reasonSource = 'generated'
+                } else {
+                    foreach ($problem in $evidence.Problems) { Write-Host ("  - " + $problem) -ForegroundColor Red }
+                }
+            } elseif ($Context.Handoff.source_phase -eq 'grooming') {
+                Write-Host 'A typed reason is required: no independent review precedes grooming closure.' -ForegroundColor Red
+            }
+        }
         Assert-GateReason -Reason $reason -DecisionFile $DecisionFile
         Assert-HumanGateDecisionSafe -TaskId $Context.Handoff.task_id -Outcome $Decision.outcome `
             -SourcePhase $Context.Handoff.source_phase -ProjectRoot $ProjectRoot
@@ -387,7 +440,8 @@ function Write-HumanGateDecision {
             task_id = $Context.Handoff.task_id
             backlog_item = $Context.Handoff.task_id
             gate_fired_at = Get-UtcTimestamp
-            reason = (ConvertTo-AsciiSafeText -Text $reason).Trim()
+            reason = $reason
+            reason_source = $reasonSource
             rework_requested = ($Decision.outcome -eq "rejected")
             session_cycle_id = $SessionCycleId
         }
@@ -1194,8 +1248,17 @@ Copy-Item `$right `$rightCopy -Force
         Write-Host "  - $NoCodeReviewHint" -ForegroundColor Cyan
     }
 
+    $cleanStatus = 'A typed reason is required.'
+    $evidence = Get-HumanGateCleanAcceptance -Context $Context -GateOutcome 'accepted'
+    if ($null -ne $evidence) {
+        if ($evidence.Clean) { $cleanStatus = 'Gate is clean: 1 alone accepts.' }
+        else { $cleanStatus = 'Gate is not clean: ' + ($evidence.Problems -join '; ') + '. A typed reason is required.' }
+    }
+    Write-Host $cleanStatus -ForegroundColor Yellow
+
     # Write machine-readable signal file
     $menu = "[HUMAN GATE] Task $TaskId complete. Present this menu to the human:`n`n" +
+            "$cleanStatus`n`n" +
             "  1) Accept     - $AcceptDesc`n" +
             "  2) Reject     - something is wrong, send back for rework`n" +
             "  3) Redirect   - accept this item and work on a specific item next (ask which one)`n" +
@@ -1219,6 +1282,37 @@ Copy-Item `$right `$rightCopy -Force
     }
     $menu += ("Gate fired. Run " + (New-CrucibleCommand -Script "powershell/crucible.ps1" -Transport PowerShell -Parameters ([ordered]@{ Init = $true; TaskId = $TaskId; ProjectRoot = $RepoRoot; GateOutcome = "<choice>"; GateReason = "<one concrete reason>" }) -CrucibleRoot (Get-RecoveryCrucibleRoot -Context $Context)) + " to record the decision.")
     $menu | Set-Content -Path $PendingFilePath -Encoding UTF8
+}
+
+function Test-GroomingClosureResearchApproval {
+    param($Handoff, [string]$HandoffDir)
+
+    if (-not [string]::IsNullOrEmpty($HandoffDir) -and (Test-Path $HandoffDir)) {
+        foreach ($file in @(Get-ChildItem -Path $HandoffDir -Filter ($Handoff.task_id + "-*.json") -ErrorAction SilentlyContinue)) {
+            try {
+                $hObj = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($hObj.source_phase -eq "research" -and $hObj.human_decisions -and $hObj.human_decisions.approved -and $hObj.human_decisions.approved.Count -gt 0) {
+                    return $true
+                }
+            } catch {}
+        }
+    }
+    return $false
+}
+
+function Test-PendingHumanGate {
+    param($Handoff, [string]$HandoffDir, [string]$GateOutcome, [Nullable[bool]]$IsBootstrap = $null)
+    if ($null -eq $IsBootstrap) {
+        $IsBootstrap = ($Handoff.PSObject.Properties['reason'] -and $Handoff.reason -eq 'Initial task bootstrap') -and ($Handoff.PSObject.Properties['cumulative_handoff_count'] -and $Handoff.cumulative_handoff_count -eq 1)
+    }
+    if ($Handoff.source_phase -eq "deployment") {
+        if ($IsBootstrap) { return $false }
+        return (-not [string]::IsNullOrEmpty($GateOutcome) -or $Handoff.target_phase -eq "done")
+    }
+    if ($Handoff.source_phase -eq "grooming" -and $Handoff.target_phase -eq "done") {
+        return -not (Test-GroomingClosureResearchApproval -Handoff $Handoff -HandoffDir $HandoffDir)
+    }
+    return $false
 }
 
 function Invoke-HumanGate {
@@ -1310,31 +1404,8 @@ function Invoke-HumanGate {
             Write-Host ("[ADVISORY] " + $researchMisrouteAdvisory) -ForegroundColor Yellow
         }
     }
-    $shouldRunHumanGate = $false
-    if ($handoff.source_phase -eq "deployment") {
-        if (-not [string]::IsNullOrEmpty($GateOutcome)) {
-            $shouldRunHumanGate = -not $isBootstrap
-        } else {
-            $shouldRunHumanGate = -not $isBootstrap -and $handoff.target_phase -eq "done"
-        }
-    } elseif ($isGroomingClosure) {
-        # Check if research gate approved it
-        $researchGateApproved = $false
-        $handoffDir = $Context.HandoffDir
-        if (-not [string]::IsNullOrEmpty($handoffDir) -and (Test-Path $handoffDir)) {
-            $handoffFiles = @(Get-ChildItem -Path $handoffDir -Filter ($handoff.task_id + "-*.json") -ErrorAction SilentlyContinue)
-            foreach ($file in $handoffFiles) {
-                try {
-                    $hObj = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-                    if ($hObj.source_phase -eq "research" -and $hObj.human_decisions -and $hObj.human_decisions.approved -and $hObj.human_decisions.approved.Count -gt 0) {
-                        $researchGateApproved = $true
-                        break
-                    }
-                } catch {}
-            }
-        }
-        $shouldRunHumanGate = -not $researchGateApproved
-    }
+    $gateHandoffDir = if ($Context.ContainsKey("HandoffDir")) { $Context.HandoffDir } else { "" }
+    $shouldRunHumanGate = Test-PendingHumanGate -Handoff $handoff -HandoffDir $gateHandoffDir -GateOutcome $GateOutcome -IsBootstrap $isBootstrap
 
     if ($shouldRunHumanGate) {
         $GATE_DIR = Join-Path $sessionDir "global/gate_decisions"
@@ -1380,8 +1451,10 @@ function Invoke-HumanGate {
                 redirect_target = $GateRedirectTarget
             }
             
-            $decisionRecordPath = Write-HumanGateDecision -Context $Context -Decision ([pscustomobject]$decision) -ProjectRoot $repoRoot -SessionCycleId $currentGateCycle -ResolveReviewRange
+            $decisionData = [pscustomobject]$decision
+            $decisionRecordPath = Write-HumanGateDecision -Context $Context -Decision $decisionData -ProjectRoot $repoRoot -SessionCycleId $currentGateCycle -ResolveReviewRange
             Write-Host ("`n[HUMAN GATE] Decision recorded via CLI flag: " + $GateOutcome) -ForegroundColor Green
+            $trimmedGateReason = [string]$decisionData.reason
             Write-Host ("Reason: " + $trimmedGateReason) -ForegroundColor Gray
 
             # Execute push or reset based on automated CLI decision. An accepted merge

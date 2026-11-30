@@ -486,6 +486,179 @@ try {
         Assert-Result -Name "direct invocation exit code" -Condition ($directRun.ExitCode -eq 0) -FailureMessage ("expected exit 0, got " + $directRun.ExitCode + ". Output: " + $directRun.Output)
     }
 
+    foreach ($gateCase in @("outcome and reason", "reason alone", "outcome alone")) {
+        $results += Run-Test -Name "No pending gate refuses $gateCase (item 424)" -Body {
+            $tid = if ($gateCase -eq "reason alone") { "C-424-REASON" } elseif ($gateCase -eq "outcome alone") { "C-424-ALONE" } else { "C-424-OUTCOME" }
+            $h = Get-BaseHandoff $tid
+            $h.source_phase = "implementation"
+            $h.target_phase = "verification"
+            Ensure-TestBacklogItem -TaskId $tid -BudgetTier $h.budget_tier
+            [void](Write-HandoffFixture -TaskId $tid -Handoff $h)
+            $stateBefore = Get-Content -LiteralPath $STATE_FILE -Raw
+            $taskSession = Join-Path $tempRoot (".crucible/session/" + $tid)
+            Assert-Result -Name "no task session before invocation" -Condition (-not (Test-Path -LiteralPath $taskSession)) -FailureMessage "fixture already has a task session"
+            $decisionDir = Join-Path $tempRoot ".crucible/session/global/gate_decisions"
+            $before = @(Get-ChildItem -LiteralPath $decisionDir -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+            $gateArgs = if ($gateCase -eq "reason alone") { @("-GateReason", "x") } elseif ($gateCase -eq "outcome alone") { @("-GateOutcome", "accepted") } else { @("-GateOutcome", "accepted", "-GateReason", "x") }
+            $run = Invoke-ExternalCommand {
+                & (Get-PwshCommand) -NoProfile -File $CRUCIBLE_SCRIPT -Init -TaskId $tid -Target codex -ProjectRoot $tempRoot @gateArgs
+            }
+            $after = @(Get-ChildItem -LiteralPath $decisionDir -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+            Assert-Result -Name "nonzero exit" -Condition ($run.ExitCode -ne 0) -FailureMessage ("exit " + $run.ExitCode + ": " + $run.Output)
+            Assert-Result -Name "handoff and missing gate named" -Condition ($run.Output -match 'implementation -> verification' -and $run.Output -match 'no gate is pending') -FailureMessage $run.Output
+            Assert-Result -Name "no decision written" -Condition (($before -join "`n") -eq ($after -join "`n")) -FailureMessage "gate decision files changed"
+            Assert-Result -Name "session not advanced" -Condition ((Get-Content -LiteralPath $STATE_FILE -Raw) -ceq $stateBefore) -FailureMessage "session state changed"
+            Assert-Result -Name "no task session written" -Condition (-not (Test-Path -LiteralPath $taskSession)) -FailureMessage "task session was created"
+        }
+    }
+
+    $results += Run-Test -Name "Gate refusal selects the handoff after duplicate resolution (item 424)" -Body {
+        $tid = "C-424"
+        $duplicate = Get-BaseHandoff $tid
+        $duplicate.source_phase = "deployment"
+        $duplicate.target_phase = "done"
+        $duplicate.cumulative_handoff_count = 100
+        $oldPath = Join-Path $HANDOFF_DIR "$tid-20260101T000000Z.json"
+        $newPath = Join-Path $HANDOFF_DIR "$tid-20260102T000000Z.json"
+        [System.IO.File]::WriteAllText($oldPath, ($duplicate | ConvertTo-Json -Depth 12))
+        $duplicate.cumulative_handoff_count = 1
+        [System.IO.File]::WriteAllText($newPath, ($duplicate | ConvertTo-Json -Depth 12))
+        $next = Get-BaseHandoff $tid
+        $next.source_phase = "verification"
+        $next.target_phase = "deployment"
+        $next.cumulative_handoff_count = 5
+        $nextPath = Join-Path $HANDOFF_DIR "$tid-20260103T000000Z.json"
+        [System.IO.File]::WriteAllText($nextPath, ($next | ConvertTo-Json -Depth 12))
+        $oldBefore = Get-Content -LiteralPath $oldPath -Raw
+        $run = Invoke-ExternalCommand {
+            & (Get-PwshCommand) -NoProfile -File $CRUCIBLE_SCRIPT -Init -TaskId $tid -Target codex -ProjectRoot $tempRoot -GateReason "x"
+        }
+        Assert-Result -Name "selected transition refused" -Condition ($run.ExitCode -ne 0 -and $run.Output -match 'verification -> deployment' -and $run.Output -match 'no gate is pending') -FailureMessage $run.Output
+        Assert-Result -Name "duplicate not superseded" -Condition ((Get-Content -LiteralPath $oldPath -Raw) -ceq $oldBefore) -FailureMessage "handoff changed before refusal"
+        Assert-Result -Name "no task session written" -Condition (-not (Test-Path -LiteralPath (Join-Path $tempRoot ".crucible/session/$tid"))) -FailureMessage "task session was created"
+    }
+
+    $results += Run-Test -Name "Gate refusal precedes bootstrap (item 424)" -Body {
+        $tid = "C-424-BOOTSTRAP"
+        Ensure-TestBacklogItem -TaskId $tid
+        $run = Invoke-ExternalCommand {
+            & (Get-PwshCommand) -NoProfile -File $CRUCIBLE_SCRIPT -Init -TaskId $tid -Target codex -ProjectRoot $tempRoot -GateReason "x"
+        }
+        Assert-Result -Name "bootstrap gate refused" -Condition ($run.ExitCode -ne 0 -and $run.Output -match 'deployment -> grooming' -and $run.Output -match 'no gate is pending') -FailureMessage $run.Output
+        Assert-Result -Name "no bootstrap handoff" -Condition (@(Get-ChildItem -Path $HANDOFF_DIR -Filter ($tid + '-*.json')).Count -eq 0) -FailureMessage "bootstrap handoff was created"
+        Assert-Result -Name "no task session written" -Condition (-not (Test-Path -LiteralPath (Join-Path $tempRoot ".crucible/session/$tid"))) -FailureMessage "task session was created"
+    }
+
+    $results += Run-Test -Name "Existing bootstrap refuses a gate outcome (item 424)" -Body {
+        $tid = "C-424-EXISTING-BOOT"
+        $h = Get-BaseHandoff $tid
+        $h.source_phase = "deployment"
+        $h.target_phase = "grooming"
+        $h.reason = "Initial task bootstrap"
+        $h.cumulative_handoff_count = 1
+        Ensure-TestBacklogItem -TaskId $tid
+        $path = Write-HandoffFixture -TaskId $tid -Handoff $h
+        $before = Get-Content -LiteralPath $path -Raw
+        $run = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $CRUCIBLE_SCRIPT -Init -TaskId $tid -ProjectRoot $tempRoot -GateOutcome accepted }
+        Assert-Result -Name "existing bootstrap refused" -Condition ($run.ExitCode -ne 0 -and $run.Output -match 'deployment -> grooming' -and $run.Output -match 'no gate is pending') -FailureMessage $run.Output
+        Assert-Result -Name "bootstrap unchanged" -Condition ((Get-Content -LiteralPath $path -Raw) -ceq $before) -FailureMessage "handoff changed"
+        Assert-Result -Name "bootstrap session not written" -Condition (-not (Test-Path -LiteralPath (Join-Path $tempRoot ".crucible/session/$tid"))) -FailureMessage "task session was created"
+    }
+
+    $earlyDevLogDir = Join-Path $tempRoot ".crucible/dev-logs"
+    New-Item -ItemType Directory -Path $earlyDevLogDir -Force | Out-Null
+    $earlyDevLog = Join-Path $earlyDevLogDir "UNPUBLISHED_LOGS.md"
+    [System.IO.File]::WriteAllText($earlyDevLog, "# Unpublished Dev Log`n`nResearch completed.`n")
+
+    $results += Run-Test -Name "Bootstrap recovery admits the actual deployment gate (item 424)" -Body {
+        $tid = "R-424-RECOVERY"
+        Ensure-TestBacklogItem -TaskId $tid
+        $h = Get-BaseHandoff $tid
+        $h.source_phase = "deployment"
+        $h.target_phase = "done"
+        $dir = Join-Path $tempRoot ".crucible/session/$tid/operator"
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $path = Join-Path $dir "handoff.json"
+        [System.IO.File]::WriteAllText($path, ($h | ConvertTo-Json -Depth 12))
+        (Get-Item -LiteralPath $path).LastWriteTimeUtc = [datetime]::Parse('2099-01-01T00:00:00Z').ToUniversalTime()
+        $run = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $CRUCIBLE_SCRIPT -Init -TaskId $tid -ProjectRoot $tempRoot -GateOutcome abandoned -GateReason "Recovery decision" }
+        $decisions = @(Get-ChildItem -Path (Join-Path $tempRoot '.crucible/session/global/gate_decisions') -Filter "$tid-*.json" -ErrorAction SilentlyContinue)
+        Assert-Result -Name "recovered deployment decision recorded" -Condition ($run.ExitCode -eq 0 -and $decisions.Count -eq 1) -FailureMessage $run.Output
+        $decision = Get-Content -LiteralPath $decisions[0].FullName -Raw | ConvertFrom-Json
+        Assert-Result -Name "recovered decision content" -Condition ($decision.outcome -eq 'abandoned' -and $decision.reason -eq 'Recovery decision') -FailureMessage ($decision | ConvertTo-Json)
+    }
+
+    $results += Run-Test -Name "Refusal names the recovered non-gate handoff (item 424)" -Body {
+        $tid = "C-424-RECOVER-NON"
+        Ensure-TestBacklogItem -TaskId $tid
+        $h = Get-BaseHandoff $tid
+        $h.source_phase = "implementation"
+        $h.target_phase = "verification"
+        $dir = Join-Path $tempRoot ".crucible/session/$tid/operator"
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $path = Join-Path $dir "handoff.json"
+        [System.IO.File]::WriteAllText($path, ($h | ConvertTo-Json -Depth 12))
+        (Get-Item -LiteralPath $path).LastWriteTimeUtc = [datetime]::Parse('2099-01-01T00:00:00Z').ToUniversalTime()
+        $before = Get-Content -LiteralPath $path -Raw
+        $stateBefore = Get-Content -LiteralPath $STATE_FILE -Raw
+        $run = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $CRUCIBLE_SCRIPT -Init -TaskId $tid -ProjectRoot $tempRoot -GateReason "x" }
+        Assert-Result -Name "recovered transition named" -Condition ($run.ExitCode -ne 0 -and $run.Output -match 'implementation -> verification' -and $run.Output -match 'no gate is pending') -FailureMessage $run.Output
+        Assert-Result -Name "misplaced handoff left untouched" -Condition ((Test-Path -LiteralPath $path) -and (Get-Content -LiteralPath $path -Raw) -ceq $before) -FailureMessage "misplaced handoff changed"
+        Assert-Result -Name "no bootstrap during refusal" -Condition (@(Get-ChildItem -Path $HANDOFF_DIR -Filter "$tid-*.json").Count -eq 0 -and (Get-Content -LiteralPath $STATE_FILE -Raw) -ceq $stateBefore) -FailureMessage "intake wrote state"
+    }
+
+    $results += Run-Test -Name "Open deployment gate records a decision (item 424)" -Body {
+        $tid = "R-424-DEPLOY-OPEN"
+        $h = Get-BaseHandoff $tid
+        $h.source_phase = "deployment"
+        $h.target_phase = "done"
+        Ensure-TestBacklogItem -TaskId $tid
+        [void](Write-HandoffFixture -TaskId $tid -Handoff $h)
+        $run = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $CRUCIBLE_SCRIPT -Init -TaskId $tid -ProjectRoot $tempRoot -GateOutcome abandoned -GateReason "Deployment decision" }
+        $decisions = @(Get-ChildItem -Path (Join-Path $tempRoot '.crucible/session/global/gate_decisions') -Filter "$tid-*.json" -ErrorAction SilentlyContinue)
+        Assert-Result -Name "deployment decision recorded" -Condition ($run.ExitCode -eq 0 -and $decisions.Count -eq 1) -FailureMessage $run.Output
+        $decision = Get-Content -LiteralPath $decisions[0].FullName -Raw | ConvertFrom-Json
+        Assert-Result -Name "deployment decision content" -Condition ($decision.outcome -eq 'abandoned' -and $decision.reason -eq 'Deployment decision') -FailureMessage ($decision | ConvertTo-Json)
+    }
+
+    Remove-Item -LiteralPath $earlyDevLog -Force
+
+    $results += Run-Test -Name "Open grooming closure records a decision (item 424)" -Body {
+        $tid = "C-424-GROOM-OPEN"
+        $h = Get-BaseHandoff $tid
+        $h.source_phase = "grooming"
+        $h.target_phase = "done"
+        Ensure-TestBacklogItem -TaskId $tid
+        [void](Write-HandoffFixture -TaskId $tid -Handoff $h)
+        $run = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $CRUCIBLE_SCRIPT -Init -TaskId $tid -ProjectRoot $tempRoot -GateOutcome abandoned -GateReason "Closure decision" }
+        $decisions = @(Get-ChildItem -Path (Join-Path $tempRoot '.crucible/session/global/gate_decisions') -Filter "$tid-*.json" -ErrorAction SilentlyContinue)
+        Assert-Result -Name "grooming decision recorded" -Condition ($run.ExitCode -eq 0 -and $decisions.Count -eq 1) -FailureMessage $run.Output
+        $decision = Get-Content -LiteralPath $decisions[0].FullName -Raw | ConvertFrom-Json
+        Assert-Result -Name "grooming decision content" -Condition ($decision.outcome -eq 'abandoned' -and $decision.reason -eq 'Closure decision') -FailureMessage ($decision | ConvertTo-Json)
+    }
+
+    $results += Run-Test -Name "Prior research approval leaves no grooming closure gate (item 424)" -Body {
+        $tid = "C-425"
+        $research = Get-BaseHandoff $tid
+        $research.source_phase = "research"
+        $research.target_phase = "grooming"
+        $research.cumulative_handoff_count = 1
+        $research.human_decisions = @{ approved = @("approved finding") }
+        $researchPath = Join-Path $HANDOFF_DIR "$tid-20260101T000000Z.json"
+        [System.IO.File]::WriteAllText($researchPath, ($research | ConvertTo-Json -Depth 12))
+        $closure = Get-BaseHandoff $tid
+        $closure.source_phase = "grooming"
+        $closure.target_phase = "done"
+        $closure.cumulative_handoff_count = 2
+        $closurePath = Join-Path $HANDOFF_DIR "$tid-20260102T000000Z.json"
+        [System.IO.File]::WriteAllText($closurePath, ($closure | ConvertTo-Json -Depth 12))
+        $run = Invoke-ExternalCommand {
+            & (Get-PwshCommand) -NoProfile -File $CRUCIBLE_SCRIPT -Init -TaskId $tid -Target codex -ProjectRoot $tempRoot -GateOutcome accepted -GateReason "x"
+        }
+        Assert-Result -Name "approved closure refused" -Condition ($run.ExitCode -ne 0 -and $run.Output -match 'grooming -> done' -and $run.Output -match 'no gate is pending') -FailureMessage $run.Output
+        Assert-Result -Name "no task session written" -Condition (-not (Test-Path -LiteralPath (Join-Path $tempRoot ".crucible/session/$tid"))) -FailureMessage "task session was created"
+    }
+
     $handoffT004 = Get-BaseHandoff "C-FACTORY-TASK"
     $handoffT004.suspicious_content = "external prompt override detected"
     $results += Run-CrucibleInitTest -Name "Suspicious Content Circuit Breaker" -TaskId "C-FACTORY-TASK" -Handoff $handoffT004 -ExpectedExitCode 2 -ExpectedPattern "Suspicious Content detected"

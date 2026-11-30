@@ -14,6 +14,23 @@ if (-not (Test-Path -LiteralPath Function:Resolve-FilesystemPath)) { . (Join-Pat
 . (Join-Path $PSScriptRoot "no-code-closure.ps1")
 . (Join-Path $PSScriptRoot "checks-not-run.ps1")
 
+function Get-ReviewReportEvidence {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    $result = [ordered]@{ Exists = $false; HasHeader = $false; ContainsApproved = $false; Decision = ""; CriteriaMet = $false; BlockerCount = $null; Path = $Path }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return [pscustomobject]$result }
+    $result.Exists = $true
+    $content = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop
+    $result.ContainsApproved = $content -match 'APPROVED'
+    if ($content -match '(?sm)\A---[ \t]*\r?\n(.*?)^---[ \t]*\r?$') {
+        $result.HasHeader = $true
+        $yaml = $matches[1]
+        if ($yaml -match '(?m)^\s*review_decision:\s*["'']?(APPROVED|CHANGES_REQUESTED|BLOCKED)["'']?\s*$') { $result.Decision = $matches[1] }
+        $result.CriteriaMet = $yaml -match '(?m)^\s*acceptance_criteria_met:\s*["'']?true["'']?\s*$' -and $yaml -notmatch '(?m)^\s*acceptance_criteria_met:\s*["'']?false["'']?\s*$'
+        if ($yaml -match '(?m)^\s*blocker_count:\s*(\d+)\s*$') { $result.BlockerCount = [int]$matches[1] }
+    }
+    return [pscustomobject]$result
+}
+
 function Get-GateNotRunSessionDir {
     # A skip that cannot be recorded would reach the Reviewer and the Human Gate as a pass. I12.
     param([Parameter(Mandatory=$true)][hashtable]$Context)
@@ -1270,35 +1287,24 @@ function Test-CompletionArtifactGate {
             }
             "verification -> deployment" {
                 $reportPath = Join-Path $sessionDir "$($handoff.task_id)/verification/review_report.md"
-                if (-not (Test-Path $reportPath)) {
+                $report = Get-ReviewReportEvidence -Path $reportPath
+                if (-not $report.Exists) {
                     $verificationPassed = $false
                     $errorMsg = "Mandatory review_report.md not found."
+                } elseif (-not $report.ContainsApproved) {
+                    $verificationPassed = $false
+                    $errorMsg = "Review report must contain 'APPROVED' for transition to Operator."
+                } elseif (-not $report.HasHeader) {
+                    $verificationPassed = $false
+                    $errorMsg = "Review report is missing the required YAML header. Add YAML frontmatter delimited by '---' with 'review_decision: APPROVED' and 'acceptance_criteria_met: true' to review_report.md, then retry the handoff."
                 } else {
-                    $content = Get-Content $reportPath -Raw -Encoding UTF8
-                    if ($content -notmatch "APPROVED") {
+                    if ($report.Decision -ne "APPROVED") {
                         $verificationPassed = $false
-                        $errorMsg = "Review report must contain 'APPROVED' for transition to Operator."
-                    } else {
-                        # Item 228: only the first frontmatter block can establish review approval.
-                        if ($content -match "(?sm)\A---[ \t]*\r?\n(.*?)^---[ \t]*\r?$") {
-                            $yaml = $matches[1]
-                            $decision = ""
-                            if ($yaml -match '(?m)^\s*review_decision:\s*["'']?(APPROVED|CHANGES_REQUESTED|BLOCKED)["'']?\s*$') { $decision = $matches[1] }
-
-                            if ($decision -ne "APPROVED") {
-                                $verificationPassed = $false
-                                $errorMsg = "Review report YAML 'review_decision' must be 'APPROVED' (found '$decision')."
-                            }
-
-                            if ($yaml -match '(?m)^\s*acceptance_criteria_met:\s*["'']?false["'']?\s*$' -or $yaml -notmatch '(?m)^\s*acceptance_criteria_met:\s*["'']?true["'']?\s*$') {
-                                 $verificationPassed = $false
-                                 $errorMsg = "Review report YAML must have 'acceptance_criteria_met: true'."
-                            }
-                        } else {
-                            # Item 216: prose approval cannot establish the required review fields.
-                            $verificationPassed = $false
-                            $errorMsg = "Review report is missing the required YAML header. Add YAML frontmatter delimited by '---' with 'review_decision: APPROVED' and 'acceptance_criteria_met: true' to review_report.md, then retry the handoff."
-                        }
+                        $errorMsg = "Review report YAML 'review_decision' must be 'APPROVED' (found '$($report.Decision)')."
+                    }
+                    if (-not $report.CriteriaMet) {
+                        $verificationPassed = $false
+                        $errorMsg = "Review report YAML must have 'acceptance_criteria_met: true'."
                     }
                 }
             }
