@@ -20,7 +20,8 @@ $script:baseMetadata = @(
     "dep`texample.org/library`tv1.0.0`thash",
     "build`tGOOS=windows", "build`tGOARCH=amd64", "build`tCGO_ENABLED=0",
     "build`tvcs=git", "build`tvcs.revision=$script:revision",
-    "build`tvcs.time=2026-10-10T12:00:00Z", "build`tvcs.modified=false"
+    "build`tvcs.time=2026-10-10T12:00:00Z", "build`tvcs.modified=false",
+    "build`t-ldflags=-X main.commitHash=$script:revision -X main.buildDirty=false"
 )
 $script:baseGraph = '{"Path":"github.com/allthingscode/gobot","Main":true}' + "`n" + '{"Path":"example.org/library","Version":"v1.0.0"}'
 function Assert-Binary($condition, $message) { if (-not $condition) { throw $message } }
@@ -87,7 +88,7 @@ try {
     Assert-Binary ($script:scans -eq 0) 'Invalid binary reached scanner'
     Remove-Item -LiteralPath $script:selected
     Set-Content -LiteralPath $script:selected -Value 'inspection input only'
-    $cases = @('clean', 'dirty', 'revision', 'toolchain', 'dependency', 'replacement', 'replacement clean', 'replacement original', 'local replacement', 'omitted setting', 'omitted path', 'malformed', 'native error', 'native throw', 'finding', 'database', 'git error', 'go error', 'graph error', 'graph malformed', 'graph duplicate', 'wrong main', 'wrong module', 'wrong OS', 'wrong CGO', 'bad modified', 'bad time', 'main replacement')
+    $cases = @('clean', 'dirty', 'revision', 'toolchain', 'dependency', 'replacement', 'replacement clean', 'replacement original', 'local replacement', 'omitted setting', 'omitted path', 'malformed', 'native error', 'native throw', 'finding', 'database', 'git error', 'go error', 'graph error', 'graph malformed', 'graph duplicate', 'wrong main', 'wrong module', 'wrong OS', 'wrong CGO', 'missing flags', 'missing commit', 'missing dirty', 'duplicate commit', 'duplicate dirty', 'bad commit', 'bad dirty', 'quoted flags', 'malformed quote', 'absent vcs', 'misleading vcs', 'main replacement')
     foreach ($case in $cases) {
         $script:case=$case; $script:metadata=@($script:baseMetadata); $script:graph=$script:baseGraph
         $script:metadataCode=0; $script:scanCode=0; $script:headCode=0; $script:goCode=0; $script:graphCode=0
@@ -95,19 +96,19 @@ try {
         $expected=1; $expectedScans=1
         switch ($case) {
             'clean' { $expected=0 }
-            'dirty' { $script:metadata=$script:metadata -replace 'vcs.modified=false','vcs.modified=true' }
+            'dirty' { $script:metadata=$script:metadata -replace 'main.buildDirty=false','main.buildDirty=true' }
             'revision' { $script:metadata=$script:metadata -replace $script:revision,('a' * 40) }
             'toolchain' { $script:metadata=$script:metadata -replace 'go1.26.9','go1.26.4' }
             'dependency' { $script:graph=$script:graph -replace 'v1.0.0','v1.1.0' }
-            'replacement' { $script:metadata = @($script:metadata[0..3]) + @("=>`texample.org/fork`tv2.0.0") + @($script:metadata[4..10]) }
+            'replacement' { $script:metadata = @($script:metadata[0..3]) + @("=>`texample.org/fork`tv2.0.0") + @($script:metadata[4..11]) }
             'replacement clean' {
-                $script:metadata = @($script:metadata[0..3]) + @("=>`texample.org/fork`tv2.0.0") + @($script:metadata[4..10])
+                $script:metadata = @($script:metadata[0..3]) + @("=>`texample.org/fork`tv2.0.0") + @($script:metadata[4..11])
                 $script:graph=$script:graph -replace '"Version":"v1.0.0"','"Version":"v1.0.0","Replace":{"Path":"example.org/fork","Version":"v2.0.0"}'
                 $expected=0
             }
             'replacement original' { $script:graph=$script:graph -replace '"Version":"v1.0.0"','"Version":"v1.0.0","Replace":{"Path":"example.org/fork","Version":"v2.0.0"}' }
             'local replacement' {
-                $script:metadata = @($script:metadata[0..3]) + @("=>`t../local`t(devel)") + @($script:metadata[4..10])
+                $script:metadata = @($script:metadata[0..3]) + @("=>`t../local`t(devel)") + @($script:metadata[4..11])
                 $script:graph=$script:graph -replace '"Version":"v1.0.0"','"Version":"v1.0.0","Replace":{"Path":"../local"}'
             }
             'omitted setting' { $script:metadata=@($script:metadata | Where-Object { $_ -notmatch 'GOARCH=' }) }
@@ -126,13 +127,27 @@ try {
             'wrong module' { $script:metadata=$script:metadata -replace 'mod\s+github.com/allthingscode/gobot',"mod`twrong.org/module" }
             'wrong OS' { $script:metadata=$script:metadata -replace 'GOOS=windows','GOOS=linux' }
             'wrong CGO' { $script:metadata=$script:metadata -replace 'CGO_ENABLED=0','CGO_ENABLED=1' }
-            'bad modified' { $script:metadata=$script:metadata -replace 'modified=false','modified=unknown' }
-            'bad time' { $script:metadata=$script:metadata -replace '2026-10-10T12:00:00Z','nonsense' }
-            'main replacement' { $script:metadata = @($script:metadata[0..2]) + @("=>`t../main`t(devel)") + @($script:metadata[3..10]) }
+            'missing flags' { $script:metadata=@($script:metadata | Where-Object { $_ -notmatch '^-?build\s+-ldflags=' }) }
+            'missing commit' { $script:metadata=$script:metadata -replace "-X main.commitHash=$script:revision ",'' }
+            'missing dirty' { $script:metadata=$script:metadata -replace ' -X main.buildDirty=false','' }
+            'duplicate commit' { $script:metadata=$script:metadata -replace ' -X main.buildDirty='," -X main.commitHash=$script:revision -X main.buildDirty=" }
+            'duplicate dirty' { $script:metadata=$script:metadata -replace 'main.buildDirty=false','main.buildDirty=false -X main.buildDirty=false' }
+            'bad commit' { $script:metadata=$script:metadata -replace "main.commitHash=$script:revision",'main.commitHash=123' }
+            'bad dirty' { $script:metadata=$script:metadata -replace 'main.buildDirty=false','main.buildDirty==false' }
+            'quoted flags' { $script:metadata=$script:metadata -replace '-ldflags=(.*)$','-ldflags="-s  $1"'; $expected=0 }
+            'malformed quote' { $script:metadata=$script:metadata -replace '-ldflags=', '-ldflags="' }
+            'absent vcs' { $script:metadata=@($script:metadata | Where-Object { $_ -notmatch '^build\s+vcs(?:\.|=)' }); $expected=0 }
+            'misleading vcs' { $script:metadata=$script:metadata -replace 'vcs.modified=false','vcs.modified=true' -replace "vcs.revision=$script:revision",('vcs.revision=' + ('a' * 40)); $expected=0 }
+            'main replacement' { $script:metadata = @($script:metadata[0..2]) + @("=>`t../main`t(devel)") + @($script:metadata[3..11]) }
         }
         $report=@(Invoke-SelectedBinaryCheck -ProjectRoot $fixture 6>&1)
         $result=$report[-1]
         $reportText=($report -join "`n")
+        if ($case -in @('missing flags','missing commit','duplicate commit','bad commit')) { Assert-Binary ($reportText -match 'commit identity') "$case did not identify commit problem" }
+        if ($case -in @('missing dirty','duplicate dirty','bad dirty')) { Assert-Binary ($reportText -match 'dirty marker') "$case did not identify dirty marker problem" }
+        if ($case -eq 'dirty') { Assert-Binary ($reportText -match 'Dirty build') 'Dirty reason missing' }
+        if ($case -eq 'revision') { Assert-Binary ($reportText -match 'Revision mismatch') 'Revision reason missing' }
+        if ($case -eq 'git error') { Assert-Binary ($reportText -match 'git HEAD unavailable') 'Git failure reason missing' }
         if ($expected -ne 0) {
             Assert-Binary ($reportText -match 'Rebuild:.*build.ps1' -and $reportText -match 'Recheck:.*check_selected_binary.ps1') 'Missing recovery instructions'
         }
@@ -181,7 +196,12 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'build.ps1') -Destination (Join-Path $launcherRoot 'scripts/build.ps1')
     $buildHarness = @'
 $ErrorActionPreference = 'Stop'
-function git { $global:LASTEXITCODE=0; return 'fixture' }
+function git {
+    $global:LASTEXITCODE=0
+    if ($args[0] -eq $script:failGit) { $global:LASTEXITCODE=1; return }
+    if ($args[0] -eq 'rev-parse') { return ('a' * 40) }
+    if ($args[0] -eq 'describe') { return 'fixture' }
+}
 function go {
     if ($args[0] -eq 'build') { $script:buildArgs = @($args) }
     if ($env:CGO_ENABLED -ne '0') { throw 'Build enabled CGO' }
@@ -191,6 +211,7 @@ function go {
 function Get-Command { if ($script:generateResource) { return 'goversioninfo' }; return $null }
 function goversioninfo { Set-Content -LiteralPath (Join-Path $PSScriptRoot 'resource.syso') -Value 'generated' }
 $script:generateResource=$true
+$script:failGit=''
 $env:CGO_ENABLED='1'
 $script:failBuild=$false
 $before=(Get-Location).Path
@@ -212,10 +233,70 @@ $failed=$false
 try { . (Join-Path $PSScriptRoot 'scripts/build.ps1') } catch { $failed=$true }
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'resource.syso')) { throw 'Generated resource retained after failure' }
 if (-not $failed -or $env:CGO_ENABLED -ne '1' -or (Get-Location).Path -ne $before) { throw 'Failed build environment/location not restored' }
+$script:failBuild=$false
+foreach ($failure in @('rev-parse', 'status')) {
+    $script:failGit=$failure; $script:buildArgs=@(); $failed=$false
+    try { . (Join-Path $PSScriptRoot 'scripts/build.ps1') } catch { $failed=$true }
+    if (-not $failed -or $script:buildArgs.Count -ne 0) { throw "Git $failure failure permitted a build" }
+}
 '@
     Set-Content -LiteralPath (Join-Path $launcherRoot 'build_harness.ps1') -Value $buildHarness
     & $hostPath -NoProfile -File (Join-Path $launcherRoot 'build_harness.ps1')
     Assert-Binary ($LASTEXITCODE -eq 0) 'Pure-Go build fixture failed'
+    # Build actual offline Go binaries in an outer repository and a linked nested
+    # worktree with different HEADs. Only metadata and a stub scanner inspect them.
+    $realHarness = @'
+param($Source, $Fixture)
+$ErrorActionPreference = 'Stop'
+$env:GOPROXY = 'off'; $env:GOSUMDB = 'off'; $env:GOOS = 'windows'; $env:CGO_ENABLED = '0'
+$repo = Join-Path $Fixture 'real-repo'
+New-Item -ItemType Directory -Force (Join-Path $repo 'scripts'), (Join-Path $repo 'cmd/gobot') | Out-Null
+foreach ($name in @('build.ps1','check_selected_binary.ps1','check_security.ps1')) { Copy-Item -LiteralPath (Join-Path $Source $name) -Destination (Join-Path $repo 'scripts') }
+[IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "nested/`n")
+[IO.File]::WriteAllText((Join-Path $repo 'go.mod'), "module github.com/allthingscode/gobot`n`ngo 1.26.0`n")
+[IO.File]::WriteAllText((Join-Path $repo 'cmd/gobot/main.go'), 'package main' + "`n" + 'var version, commitHash, buildDirty, buildTime string' + "`n" + 'func main() { println(version, commitHash, buildDirty, buildTime) }' + "`n")
+git -C $repo init -q
+git -C $repo config core.autocrlf false
+git -C $repo config user.name Fixture
+git -C $repo config user.email fixture@example.invalid
+git -C $repo add .
+git -C $repo commit -qm first
+$taskHead = (git -C $repo rev-parse HEAD)
+[IO.File]::WriteAllText((Join-Path $repo 'outer.txt'), 'outer')
+git -C $repo add outer.txt
+git -C $repo commit -qm outer
+$outerHead = (git -C $repo rev-parse HEAD)
+$worktree = Join-Path $repo 'nested/task'
+git -C $repo worktree add --detach $worktree $taskHead
+if ($LASTEXITCODE -ne 0 -or $taskHead -eq $outerHead) { throw 'Fixture worktree setup failed' }
+$old = Join-Path $Fixture 'old.exe'
+Push-Location $worktree
+try { go build -ldflags "-X main.commitHash=$taskHead" -o $old ./cmd/gobot } finally { Pop-Location }
+if ($LASTEXITCODE -ne 0 -or ((go version -m $old) -join ' ') -notmatch "vcs.revision=$outerHead") { throw 'Pre-fix nested revision mismatch not reproduced' }
+function Test-RealBuild($root, $head, $dirty, $label) {
+    . (Join-Path $root 'scripts/check_selected_binary.ps1')
+    function Invoke-SecurityCheck { param($ToolDirectory, $BinaryPath); return 0 }
+    function Get-Command { param($Name, $ErrorAction); if ($Name -ne 'goversioninfo') { Microsoft.PowerShell.Core\Get-Command @PSBoundParameters } }
+    $binary = Join-Path $Fixture ($label + '.exe')
+    & (Join-Path $root 'scripts/build.ps1') -Output $binary
+    if ($LASTEXITCODE -ne 0) { throw "$label build failed" }
+    $metadata = (go version -m $binary) -join ' '
+    if ($metadata -notmatch "main.commitHash=$head" -or $metadata -notmatch "main.buildDirty=$dirty" -or $metadata -match 'vcs.revision=') { throw "$label identity incorrect: $metadata" }
+    $result = Invoke-SelectedBinaryCheck -ProjectRoot $root -Binary $binary
+    if (($dirty -eq 'false' -and $result -ne 0) -or ($dirty -eq 'true' -and $result -eq 0)) { throw "$label checker status $result" }
+}
+Test-RealBuild $worktree $taskHead 'false' 'linked-clean'
+Test-RealBuild $repo $outerHead 'false' 'main-clean'
+[IO.File]::AppendAllText((Join-Path $worktree 'go.mod'), "`n")
+Test-RealBuild $worktree $taskHead 'true' 'tracked-dirty'
+git -C $worktree checkout -- go.mod
+[IO.File]::WriteAllText((Join-Path $worktree 'untracked.txt'), 'dirty')
+Test-RealBuild $worktree $taskHead 'true' 'untracked-dirty'
+'@
+    $realHarnessPath = Join-Path $fixture 'real-harness.ps1'
+    [IO.File]::WriteAllText($realHarnessPath, $realHarness, [Text.UTF8Encoding]::new($false))
+    & $hostPath -NoProfile -File $realHarnessPath -Source $PSScriptRoot -Fixture $fixture
+    Assert-Binary ($LASTEXITCODE -eq 0) 'Real linked-worktree fixture failed'
 } finally {
     Set-Location $original
     $resolved=[IO.Path]::GetFullPath($fixture)

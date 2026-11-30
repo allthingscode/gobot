@@ -21,6 +21,7 @@ import (
 var (
 	version    = "dev"     // overridden at build time via -ldflags
 	commitHash = "unknown" // overridden at build time via -ldflags
+	buildDirty = "unknown" //nolint:unused // Linker identity is inspected in build metadata.
 	buildTime  = "unknown" // overridden at build time via -ldflags
 )
 
