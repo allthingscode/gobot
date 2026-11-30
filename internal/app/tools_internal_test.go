@@ -99,8 +99,8 @@ func TestAppendCalendarTaskTools(t *testing.T) {
 	t.Parallel()
 	var tools []Tool
 	got := appendCalendarTaskTools("root", tools, nil)
-	if len(got) != 8 {
-		t.Errorf("expected 8 calendar/task tools, got %d", len(got))
+	if len(got) != 9 {
+		t.Errorf("expected 9 calendar/task tools, got %d", len(got))
 	}
 	registered := make(map[string]bool)
 	for _, tool := range got {
@@ -111,5 +111,11 @@ func TestAppendCalendarTaskTools(t *testing.T) {
 	}
 	if !registered[rescheduleCalendarToolName] {
 		t.Fatal("reschedule must be registered as side-effecting")
+	}
+	if write, ok := registered[listTaskListsToolName]; !ok || write {
+		t.Fatal("task list discovery must be registered without side effects")
+	}
+	if !registered[createTaskToolName] {
+		t.Fatal("task creation must be registered as side-effecting")
 	}
 }

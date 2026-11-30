@@ -242,7 +242,8 @@ func newListTasksTool(secretsRoot string, tracer *observability.DispatchTracer) 
 }
 
 type listTasksArgs struct {
-	TasklistID string `json:"tasklist_id,omitempty" schema:"The task list ID to query. Defaults to \"@default\" (the user's default list)."`
+	TasklistID   string `json:"tasklist_id,omitempty" schema:"The task list ID to query. Omit both list fields for the default list."`
+	TasklistName string `json:"tasklist_name,omitempty" schema:"Exact title from list_task_lists. For named requests, include this title and the selected tasklist_id."`
 }
 
 func (t *ListTasksTool) Name() string { return listTasksToolName }
@@ -250,44 +251,30 @@ func (t *ListTasksTool) Name() string { return listTasksToolName }
 func (t *ListTasksTool) Declaration() provider.ToolDeclaration {
 	return provider.ToolDeclaration{
 		Name:        listTasksToolName,
-		Description: "List open (incomplete) Google Tasks. Returns a Markdown-formatted checklist of pending tasks.",
+		Description: "List open Google Tasks as a Markdown checklist." + namedTaskListGuidance,
 		Parameters:  agent.DeriveSchema(listTasksArgs{}),
 	}
 }
 
-func (t *ListTasksTool) Execute(ctx context.Context, _, _ string, args map[string]any) (string, error) {
-	tasklistID := "@default"
-	if v, ok := args["tasklist_id"]; ok {
-		if s, _ := v.(string); s != "" {
-			tasklistID = s
-		}
-	}
-
-	var tasks []google.Task
-	var err error
-	if t.tracer != nil {
-		err = t.tracer.TraceGoogleCall(ctx, "tasks", "ListTasks", func(ctx context.Context) error {
-			var err2 error
-			tasks, err2 = google.ListTasks(ctx, t.secretsRoot, tasklistID)
-			if err2 != nil {
-				return fmt.Errorf("list tasks: %w", err2)
-			}
-			return nil
-		})
-	} else {
-		var err2 error
-		tasks, err2 = google.ListTasks(ctx, t.secretsRoot, tasklistID)
-		if err2 != nil {
-			err = fmt.Errorf("list tasks: %w", err2)
-		}
-	}
+func (t *ListTasksTool) Execute(ctx context.Context, session, userID string, args map[string]any) (string, error) {
+	list, err := parseTaskListSelection(ctx, session, userID, args)
 	if err != nil {
 		return "", fmt.Errorf("list_tasks: %w", err)
 	}
-	if len(tasks) == 0 {
-		return "No open tasks found.", nil
+	tasks, err := traceGoogleTask(ctx, t.tracer, "ListTasks", func(ctx context.Context) ([]google.Task, error) {
+		return google.ListTasksInList(ctx, t.secretsRoot, list)
+	})
+	if err != nil {
+		return "", fmt.Errorf("list_tasks: %w", err)
 	}
-	return google.FormatTasksMarkdown(tasks), nil
+	result := google.FormatTasksMarkdown(tasks)
+	if len(tasks) == 0 {
+		result = "No open tasks found."
+	}
+	if list.Name != "" {
+		result = fmt.Sprintf("Google Tasks list %q\n\n%s", list.Name, result)
+	}
+	return result, nil
 }
 
 // ── CreateTaskTool ─────────────────────────────────────────────────────────────
@@ -307,21 +294,22 @@ func newCreateTaskTool(secretsRoot string, tracer *observability.DispatchTracer)
 func (t *CreateTaskTool) Name() string { return createTaskToolName }
 
 type createTaskArgs struct {
-	Title      string `json:"title" schema:"The title of the task to create. Required."`
-	Notes      string `json:"notes,omitempty" schema:"Optional notes or description to attach to the task."`
-	TasklistID string `json:"tasklist_id,omitempty" schema:"The task list ID to add the task to. Defaults to \"@default\"."`
+	Title        string `json:"title" schema:"The title of the task to create. Required."`
+	Notes        string `json:"notes,omitempty" schema:"Optional notes or description to attach to the task."`
+	TasklistID   string `json:"tasklist_id,omitempty" schema:"The task list ID to add the task to. Omit both list fields for the default list."`
+	TasklistName string `json:"tasklist_name,omitempty" schema:"Exact title from list_task_lists. For named requests, include this title and the selected tasklist_id so both appear in the approval."`
 }
 
 func (t *CreateTaskTool) Declaration() provider.ToolDeclaration {
 	return provider.ToolDeclaration{
 		Name:          createTaskToolName,
-		Description:   "Create a new task in Google Tasks. Returns a confirmation with the task title and its assigned ID.",
+		Description:   "Create a task in Google Tasks and return a confirmation." + namedTaskListGuidance,
 		SideEffecting: true,
 		Parameters:    agent.DeriveSchema(createTaskArgs{}),
 	}
 }
 
-func (t *CreateTaskTool) Execute(ctx context.Context, _, _ string, args map[string]any) (string, error) {
+func (t *CreateTaskTool) Execute(ctx context.Context, session, userID string, args map[string]any) (string, error) {
 	title, _ := args["title"].(string)
 	if strings.TrimSpace(title) == "" {
 		return "", fmt.Errorf("create_task: title is required")
@@ -329,33 +317,18 @@ func (t *CreateTaskTool) Execute(ctx context.Context, _, _ string, args map[stri
 
 	notes, _ := args["notes"].(string)
 
-	tasklistID := "@default"
-	if v, ok := args["tasklist_id"]; ok {
-		if s, _ := v.(string); s != "" {
-			tasklistID = s
-		}
-	}
-
-	var id string
-	var err error
-	if t.tracer != nil {
-		err = t.tracer.TraceGoogleCall(ctx, "tasks", "CreateTask", func(ctx context.Context) error {
-			var err2 error
-			id, err2 = google.CreateTask(ctx, t.secretsRoot, tasklistID, title, notes)
-			if err2 != nil {
-				return fmt.Errorf("create task: %w", err2)
-			}
-			return nil
-		})
-	} else {
-		var err2 error
-		id, err2 = google.CreateTask(ctx, t.secretsRoot, tasklistID, title, notes)
-		if err2 != nil {
-			err = fmt.Errorf("create task: %w", err2)
-		}
-	}
+	list, err := parseTaskListSelection(ctx, session, userID, args)
 	if err != nil {
 		return "", fmt.Errorf("create_task: %w", err)
+	}
+	id, err := traceGoogleTask(ctx, t.tracer, "CreateTask", func(ctx context.Context) (string, error) {
+		return google.CreateTaskInList(ctx, t.secretsRoot, list, title, notes)
+	})
+	if err != nil {
+		return "", fmt.Errorf("create_task: %w", err)
+	}
+	if list.Name != "" {
+		return fmt.Sprintf("Task created in Google Tasks list %q: %s (id: %s)", list.Name, title, id), nil
 	}
 	return fmt.Sprintf("Task created: %s (id: %s)", title, id), nil
 }

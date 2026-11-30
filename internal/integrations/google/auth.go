@@ -384,6 +384,15 @@ func refreshToken(ctx context.Context, tok *storedToken, client *http.Client) er
 	return nil
 }
 
+type googleAPIStatusError struct {
+	code    int
+	message string
+}
+
+func (e *googleAPIStatusError) Error() string {
+	return fmt.Sprintf("google API %d: %s", e.code, e.message)
+}
+
 // apiGet performs an authenticated GET to the given URL and decodes the JSON
 // response body into dest.
 func apiGet(ctx context.Context, accessToken, apiURL string, client *http.Client, dest any) error {
@@ -411,9 +420,9 @@ func apiGet(ctx context.Context, accessToken, apiURL string, client *http.Client
 		_ = json.Unmarshal(body, &errResp)
 		if strings.Contains(errResp.Error.Message, "Invalid Credentials") ||
 			strings.Contains(errResp.Error.Message, "401") {
-			return fmt.Errorf("google API 401: token may be expired, run gobot reauth")
+			return &googleAPIStatusError{code: http.StatusUnauthorized, message: "token may be expired, run gobot reauth"}
 		}
-		return fmt.Errorf("google API %d: %s", resp.StatusCode, string(body))
+		return &googleAPIStatusError{code: resp.StatusCode, message: string(body)}
 	}
 	if err := json.Unmarshal(body, dest); err != nil {
 		return fmt.Errorf("unmarshal response: %w", err)
@@ -444,7 +453,7 @@ func doGoogleRequest(ctx context.Context, method, accessToken, apiURL string, bo
 		return fmt.Errorf("read response body: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("google API %d: %s", resp.StatusCode, string(respBody))
+		return &googleAPIStatusError{code: resp.StatusCode, message: string(respBody)}
 	}
 	if err := json.Unmarshal(respBody, dest); err != nil {
 		return fmt.Errorf("decode response: %w", err)

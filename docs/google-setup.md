@@ -95,6 +95,31 @@ The scopes you list here must also be added to your OAuth Consent Screen in the 
 
 ## Troubleshooting & FAQ
 
+### Using named Google Tasks lists
+
+Ask Gobot to list your Google Tasks lists to see their names and IDs. You can
+then ask it to list open tasks or create a task in a list by its exact,
+case-sensitive name. If multiple lists share the same name, Gobot shows the
+matching IDs. Reply with `Select Google Tasks list ID: <id>` as a standalone
+message in the same conversation, replacing `<id>` with the ID you choose.
+
+When your tool policy or Telegram settings require approval, a named creation
+request shows both the list name and ID. Check both before approving. Gobot
+checks the pair against Google again before creating the task and includes the
+list name in the confirmation. If the pair no longer matches, ask Gobot to
+discover the lists again. Requests that omit a list use Google's default list.
+Direct ID requests continue to work.
+
+With custom OAuth grants, list discovery and reading tasks accept either
+`https://www.googleapis.com/auth/tasks.readonly` or
+`https://www.googleapis.com/auth/tasks`. Task creation requires the full
+`https://www.googleapis.com/auth/tasks` scope, which Gobot requests by default.
+If the grant needs to change, the account owner updates the configured scopes
+and runs `gobot reauth` as described above. The owner also performs any live
+account smoke test. See the Google API references for
+[list discovery](https://developers.google.com/workspace/tasks/reference/rest/v1/tasklists/list)
+and [task creation](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks/insert).
+
 ### Rescheduling an existing event
 
 Use `lookup_primary_calendar_events` to find identity-bearing matches, then

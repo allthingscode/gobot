@@ -31,6 +31,7 @@ func (h *DispatchHandler) Handle(ctx context.Context, sessionKey string, msg bot
 
 	slog.Debug("handler: dispatching to session manager", "session", sessionKey)
 	userID := bot.UserID(msg.ChatID, msg.SenderID)
+	ctx = withTaskListChoice(ctx, sessionKey, userID, msg.Text)
 	reply, err := h.Mgr.Dispatch(ctx, sessionKey, userID, msg.Text)
 	if err != nil {
 		if errors.Is(err, resilience.ErrCircuitOpen) {
