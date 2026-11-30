@@ -57,7 +57,11 @@ function Read-BinaryMetadata {
             }
             'build' {
                 if ($line.Trim() -notmatch '^build\s+([^=\s]+)=(.*)$') { throw 'Malformed build metadata' }
-                $key = $Matches[1]; $value = $Matches[2].Trim('"')
+                $key = $Matches[1]; $value = $Matches[2]
+                if ($value.StartsWith('"')) {
+                    try { $value = ConvertFrom-Json -InputObject $value -ErrorAction Stop }
+                    catch { if ($key -ne '-ldflags') { throw "Malformed quoted build setting: $key" } }
+                }
                 if ($metadata.Settings.ContainsKey($key)) { throw "Duplicate build setting: $key" }
                 $metadata.Settings[$key] = $value
             }
@@ -105,20 +109,38 @@ function Compare-BinaryMetadata {
     $issues = @()
     if ($Metadata.MainPath -ne 'github.com/allthingscode/gobot/cmd/gobot') { $issues += 'Main path mismatch' }
     if ($Metadata.Module -ne 'github.com/allthingscode/gobot') { $issues += 'Main module mismatch' }
-    foreach ($setting in @('GOOS', 'GOARCH', 'CGO_ENABLED', 'vcs', 'vcs.revision', 'vcs.time', 'vcs.modified')) {
+    foreach ($setting in @('GOOS', 'GOARCH', 'CGO_ENABLED')) {
         if (-not $Metadata.Settings.ContainsKey($setting) -or -not $Metadata.Settings[$setting]) { $issues += "Unverifiable: missing $setting" }
     }
     if ($Metadata.Settings['GOOS'] -ne 'windows') { $issues += 'GOOS mismatch: expected windows' }
     if ($Metadata.Settings['CGO_ENABLED'] -ne '0') { $issues += 'CGO mismatch: expected 0' }
-    if ($Metadata.Settings['vcs'] -ne 'git') { $issues += 'Unverifiable: VCS is not git' }
-    if ($Metadata.Settings['vcs.modified'] -eq 'true') { $issues += 'Dirty build: vcs.modified=true' }
-    elseif ($Metadata.Settings['vcs.modified'] -ne 'false') { $issues += 'Unverifiable: malformed vcs.modified' }
-    $timestamp = [DateTimeOffset]::MinValue
-    if (-not [DateTimeOffset]::TryParse($Metadata.Settings['vcs.time'], [ref]$timestamp)) { $issues += 'Unverifiable: malformed vcs.time' }
+    $identity = @{ 'main.commitHash' = @(); 'main.buildDirty' = @() }
+    $flags = $Metadata.Settings['-ldflags']
+    if ($flags) {
+        # Go's quoted.Split accepts whitespace-delimited arguments and whole quoted arguments.
+        $tokens = [regex]::Matches($flags, '(?:^|\s+)(?:"([^"]*)"|''([^'']*)''|([^\s"'']+))(?=\s|$)')
+        $consumed = ($tokens | ForEach-Object { $_.Value }) -join ''
+        if ($consumed.Trim() -cne $flags.Trim()) { $issues += 'Unverifiable: malformed linker flags' }
+        $args = @($tokens | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } elseif ($_.Groups[2].Success) { $_.Groups[2].Value } else { $_.Groups[3].Value } })
+        for ($i = 0; $i -lt $args.Count; $i++) {
+            $assignment = $null
+            if ($args[$i] -ceq '-X') { if (++$i -lt $args.Count) { $assignment = $args[$i] } else { $issues += 'Unverifiable: malformed -X flag' } }
+            elseif ($args[$i].StartsWith('-X=')) { $assignment = $args[$i].Substring(3) }
+            if ($null -ne $assignment) {
+                foreach ($key in @($identity.Keys)) {
+                    if ($assignment -ceq $key) { $identity[$key] += '' }
+                    elseif ($assignment.StartsWith($key + '=')) { $identity[$key] += $assignment.Substring($key.Length + 1) }
+                }
+            }
+        }
+    }
+    if ($identity['main.commitHash'].Count -ne 1 -or $identity['main.commitHash'][0] -cnotmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') { $issues += 'Unverifiable: missing, duplicate or malformed commit identity' }
+    if ($identity['main.buildDirty'].Count -ne 1 -or $identity['main.buildDirty'][0] -cnotmatch '^(?:true|false)$') { $issues += 'Unverifiable: missing, duplicate or malformed dirty marker' }
+    elseif ($identity['main.buildDirty'][0] -ceq 'true') { $issues += 'Dirty build: buildDirty=true' }
     $head = Invoke-BinaryNative 'git' @('-C', $ProjectRoot, 'rev-parse', 'HEAD')
     $revision = ($head.Output -join '').Trim()
-    if ($head.Code -ne 0 -or $revision -notmatch '^[0-9a-f]{40,64}$') { $issues += 'Unverifiable: git HEAD unavailable' }
-    elseif ($Metadata.Settings['vcs.revision'] -ne $revision) { $issues += 'Revision mismatch with git HEAD' }
+    if ($head.Code -ne 0 -or $head.Output.Count -ne 1 -or $revision -cnotmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') { $issues += 'Unverifiable: git HEAD unavailable' }
+    elseif ($identity['main.commitHash'].Count -eq 1 -and $identity['main.commitHash'][0] -cne $revision) { $issues += 'Revision mismatch with git HEAD' }
     $go = Invoke-BinaryNative 'go' @('env', 'GOVERSION')
     $version = ($go.Output -join '').Trim()
     if ($go.Code -ne 0 -or $version -notmatch '^go\d+\.\d+(?:\.\d+)?$') { $issues += 'Unverifiable: effective Go toolchain unavailable' }

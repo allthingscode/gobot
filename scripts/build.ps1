@@ -8,11 +8,16 @@ try {
     # scripts/build.ps1 - Build gobot with version injection
     # Usage: .\scripts\build.ps1
 
+    $COMMIT = @(git rev-parse HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $COMMIT.Count -ne 1 -or $COMMIT[0] -cnotmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') { throw 'Cannot determine git HEAD for build identity' }
+    $COMMIT = $COMMIT[0]
+    $changes = @(git status --porcelain 2>$null)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine git status for build identity' }
+    $DIRTY = if ($changes.Count -gt 0) { 'true' } else { 'false' }
     $VERSION = git describe --tags --always --dirty 2>$null
     if (-not $VERSION) { $VERSION = "v0.1.0-dev" }
-    $COMMIT = git rev-parse --short HEAD
     $BUILD_TIME = (Get-Date -Format "yyyy-MM-ddTHH:mm:ssZ")
-    $LDFLAGS = "-X main.version=$VERSION -X main.commitHash=$COMMIT -X main.buildTime=$BUILD_TIME"
+    $LDFLAGS = "-X main.version=$VERSION -X main.commitHash=$COMMIT -X main.buildDirty=$DIRTY -X main.buildTime=$BUILD_TIME"
 
     $resourcePath = Join-Path (Get-Location).Path 'resource.syso'
     if (-not (Test-Path -LiteralPath $resourcePath) -and (Get-Command goversioninfo -ErrorAction SilentlyContinue)) {
@@ -32,7 +37,7 @@ try {
     $parent = Split-Path -Parent $outputPath
     if (-not (Test-Path -LiteralPath $parent -PathType Container)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
     Write-Host "Building gobot $VERSION ($COMMIT)..."
-    go build -mod=readonly -ldflags $LDFLAGS -o $outputPath ./cmd/gobot
+    go build -mod=readonly -buildvcs=false -ldflags $LDFLAGS -o $outputPath ./cmd/gobot
     $EXIT_CODE = $LASTEXITCODE
 
     if ($EXIT_CODE -eq 0) {
