@@ -143,6 +143,23 @@ try {
         Assert-Binary ((Get-Location).Path -eq $callerLocation) 'Location not restored'
         Write-Host "PASS: $case"
     }
+    # Explicit literal selection must reach both inspections and never fall back.
+    $explicitRelative = 'scratch space/binary[1].exe'
+    $explicitPath = Join-Path $fixture $explicitRelative
+    New-Item -ItemType Directory -Path (Split-Path $explicitPath -Parent) -Force | Out-Null
+    Set-Content -LiteralPath $explicitPath -Value 'inspection input only'
+    $script:selected = $explicitPath
+    $script:case='clean'; $script:metadata=@($script:baseMetadata); $script:graph=$script:baseGraph
+    $script:metadataCode=0; $script:scanCode=0; $script:headCode=0; $script:goCode=0; $script:graphCode=0; $script:scans=0; $script:calls=@()
+    $report=@(Invoke-SelectedBinaryCheck -ProjectRoot $fixture -Binary $explicitRelative 6>&1)
+    Assert-Binary ($report[-1] -eq 0 -and $script:scans -eq 1) 'Explicit selection did not reach both inspections'
+    foreach ($invalid in @('missing[1].exe', 'scratch space')) {
+        $script:calls=@(); $script:scans=0
+        $report=@(Invoke-SelectedBinaryCheck -ProjectRoot $fixture -Binary $invalid 6>&1)
+        Assert-Binary ($report[-1] -ne 0 -and $script:scans -eq 0 -and $script:calls.Count -eq 0) 'Invalid explicit selection reached inspection'
+        Assert-Binary (($report -join ' ') -match '-Output' -and ($report -join ' ') -match '-Binary') 'Explicit recovery paths missing'
+    }
+    Assert-Binary ((Get-Location).Path -eq $callerLocation) 'Explicit selection did not restore location'
     # Preserve the actual early branch in a temporary launcher. A sentinel makes
     # every later runtime action fail; the fixture helper returns only a status.
     $launcherRoot=Join-Path $fixture 'launcher'
@@ -166,23 +183,34 @@ try {
 $ErrorActionPreference = 'Stop'
 function git { $global:LASTEXITCODE=0; return 'fixture' }
 function go {
+    if ($args[0] -eq 'build') { $script:buildArgs = @($args) }
     if ($env:CGO_ENABLED -ne '0') { throw 'Build enabled CGO' }
     if ($script:failBuild) { throw 'fixture build failure' }
     $global:LASTEXITCODE=0
 }
-function Get-Command { return $null }
+function Get-Command { if ($script:generateResource) { return 'goversioninfo' }; return $null }
+function goversioninfo { Set-Content -LiteralPath (Join-Path $PSScriptRoot 'resource.syso') -Value 'generated' }
+$script:generateResource=$true
 $env:CGO_ENABLED='1'
 $script:failBuild=$false
 $before=(Get-Location).Path
-. (Join-Path $PSScriptRoot 'scripts/build.ps1')
+. (Join-Path $PSScriptRoot 'scripts/build.ps1') -Output 'scratch space/binary[1].exe'
+$expectedOutput=Join-Path $PSScriptRoot 'scratch space/binary[1].exe'
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'resource.syso')) { throw 'Generated resource retained after success' }
+if ($script:buildArgs[-2] -ne $expectedOutput -or (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'bin'))) { throw 'Explicit build destination incorrect' }
 if ($env:CGO_ENABLED -ne '1' -or (Get-Location).Path -ne $before) { throw 'Build environment/location not restored' }
 [Environment]::SetEnvironmentVariable('CGO_ENABLED', $null, 'Process')
 . (Join-Path $PSScriptRoot 'scripts/build.ps1')
-if ($env:CGO_ENABLED) { throw 'Absent CGO environment not restored' }
+if ($env:CGO_ENABLED -or $script:buildArgs[-2] -ne (Join-Path $PSScriptRoot 'bin/gobot.exe')) { throw 'Default build or absent CGO environment not restored' }
+Set-Content -LiteralPath (Join-Path $PSScriptRoot 'resource.syso') -Value 'existing'
+. (Join-Path $PSScriptRoot 'scripts/build.ps1')
+if ((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'resource.syso')) -ne 'existing') { throw 'Pre-existing resource changed' }
+Remove-Item -LiteralPath (Join-Path $PSScriptRoot 'resource.syso')
 $env:CGO_ENABLED='1'
 $script:failBuild=$true
 $failed=$false
 try { . (Join-Path $PSScriptRoot 'scripts/build.ps1') } catch { $failed=$true }
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'resource.syso')) { throw 'Generated resource retained after failure' }
 if (-not $failed -or $env:CGO_ENABLED -ne '1' -or (Get-Location).Path -ne $before) { throw 'Failed build environment/location not restored' }
 '@
     Set-Content -LiteralPath (Join-Path $launcherRoot 'build_harness.ps1') -Value $buildHarness

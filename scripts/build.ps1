@@ -1,5 +1,7 @@
+param([string]$Output = 'bin/gobot.exe')
 $oldBuildLocation = Get-Location
 $oldBuildCGO = [Environment]::GetEnvironmentVariable('CGO_ENABLED', 'Process')
+$resourceCreated = $false
 try {
     Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
     $env:CGO_ENABLED = '0'
@@ -12,7 +14,9 @@ try {
     $BUILD_TIME = (Get-Date -Format "yyyy-MM-ddTHH:mm:ssZ")
     $LDFLAGS = "-X main.version=$VERSION -X main.commitHash=$COMMIT -X main.buildTime=$BUILD_TIME"
 
-    if (Get-Command goversioninfo -ErrorAction SilentlyContinue) {
+    $resourcePath = Join-Path (Get-Location).Path 'resource.syso'
+    if (-not (Test-Path -LiteralPath $resourcePath) -and (Get-Command goversioninfo -ErrorAction SilentlyContinue)) {
+        $resourceCreated = $true
         Write-Host "Generating Windows version resources..."
         goversioninfo -platform-specific -o resource.syso versioninfo.json
     }
@@ -24,17 +28,15 @@ try {
         exit 1
     }
 
-    if (-not (Test-Path "bin")) { New-Item -ItemType Directory -Path "bin" | Out-Null }
+    $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+    $parent = Split-Path -Parent $outputPath
+    if (-not (Test-Path -LiteralPath $parent -PathType Container)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
     Write-Host "Building gobot $VERSION ($COMMIT)..."
-    go build -mod=readonly -ldflags $LDFLAGS -o bin/gobot.exe ./cmd/gobot
+    go build -mod=readonly -ldflags $LDFLAGS -o $outputPath ./cmd/gobot
     $EXIT_CODE = $LASTEXITCODE
 
-    if (Test-Path resource.syso) {
-        Remove-Item resource.syso
-    }
-
     if ($EXIT_CODE -eq 0) {
-        Write-Host "Build successful: bin/gobot.exe"
+        Write-Host "Build successful: $outputPath"
     } else {
         Write-Error "Build failed"
         exit 1
@@ -42,6 +44,10 @@ try {
 
     Write-Host 'Verify before human launch/registration: pwsh -NoProfile -File scripts/check_selected_binary.ps1'
 } finally {
-    [Environment]::SetEnvironmentVariable('CGO_ENABLED', $oldBuildCGO, 'Process')
-    Set-Location $oldBuildLocation
+    try {
+        if ($resourceCreated -and (Test-Path -LiteralPath $resourcePath)) { Remove-Item -LiteralPath $resourcePath -Force -ErrorAction Stop }
+    } finally {
+        [Environment]::SetEnvironmentVariable('CGO_ENABLED', $oldBuildCGO, 'Process')
+        Set-Location $oldBuildLocation
+    }
 }

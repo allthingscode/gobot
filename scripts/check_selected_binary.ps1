@@ -1,10 +1,16 @@
 # Inspection only: never execute the selected Gobot binary.
-param([string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot), [string]$ToolDirectory)
+param([string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot), [string]$ToolDirectory, [string]$Binary)
 . (Join-Path $PSScriptRoot 'check_security.ps1') -ToolDirectory $ToolDirectory
 
 function Resolve-SelectedBinary {
-    param([string]$ProjectRoot)
+    param([string]$ProjectRoot, [string]$Binary)
     $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProjectRoot)
+    if ($PSBoundParameters.ContainsKey('Binary')) {
+        $candidate = if ([IO.Path]::IsPathRooted($Binary)) { $Binary } else { Join-Path $root $Binary }
+        $candidate = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($candidate)
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw "Selected binary is missing or not a file: $candidate" }
+        return $candidate
+    }
     foreach ($relative in @('bin/gobot.exe', 'gobot.exe')) {
         $candidate = Join-Path $root $relative
         if (Test-Path -LiteralPath $candidate) {
@@ -148,14 +154,15 @@ function Compare-BinaryMetadata {
 }
 
 function Invoke-SelectedBinaryCheck {
-    param([string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot), [string]$ToolDirectory)
+    param([string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot), [string]$ToolDirectory, [string]$Binary)
+    $explicitBinary = $PSBoundParameters.ContainsKey('Binary')
     $ErrorActionPreference = 'Stop'
     $oldLocation = Get-Location
     $status = 1
     $scanAttempted = $false
     try {
         $ProjectRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProjectRoot)
-        $binary = Resolve-SelectedBinary $ProjectRoot
+        $binary = if ($explicitBinary) { Resolve-SelectedBinary -ProjectRoot $ProjectRoot -Binary $Binary } else { Resolve-SelectedBinary -ProjectRoot $ProjectRoot }
         Write-Host "Selected binary: $binary"
         Set-Location -LiteralPath $ProjectRoot
         Write-Host 'Metadata inspection (go version -m):'
@@ -179,12 +186,19 @@ function Invoke-SelectedBinaryCheck {
     finally {
         Set-Location $oldLocation
         if ($status -ne 0) {
-            Write-Host ('Rebuild: pwsh -NoProfile -File "' + (Join-Path $ProjectRoot 'scripts/build.ps1') + '"')
-            Write-Host ('Recheck: pwsh -NoProfile -File "' + (Join-Path $ProjectRoot 'scripts/check_selected_binary.ps1') + '"')
+            if ($explicitBinary -and -not [IO.Path]::IsPathRooted($Binary)) { $Binary = Join-Path $ProjectRoot $Binary }
+            $selectionArg = if ($explicitBinary) { " -Output '" + $Binary.Replace("'", "''") + "'" } else { '' }
+            $checkArg = if ($explicitBinary) { " -Binary '" + $Binary.Replace("'", "''") + "'" } else { '' }
+            Write-Host ('Rebuild: pwsh -NoProfile -File "' + (Join-Path $ProjectRoot 'scripts/build.ps1') + '"' + $selectionArg)
+            Write-Host ('Recheck: pwsh -NoProfile -File "' + (Join-Path $ProjectRoot 'scripts/check_selected_binary.ps1') + '"' + $checkArg)
             Write-Host 'Resolve checkout/toolchain mismatches before rebuilding. No Gobot process was launched.'
         }
     }
     return $status
 }
 
-if ($MyInvocation.InvocationName -ne '.') { exit (Invoke-SelectedBinaryCheck -ProjectRoot $ProjectRoot -ToolDirectory $ToolDirectory) }
+if ($MyInvocation.InvocationName -ne '.') {
+    $argsForCheck = @{ ProjectRoot = $ProjectRoot; ToolDirectory = $ToolDirectory }
+    if ($PSBoundParameters.ContainsKey('Binary')) { $argsForCheck.Binary = $Binary }
+    exit (Invoke-SelectedBinaryCheck @argsForCheck)
+}
