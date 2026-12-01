@@ -103,12 +103,15 @@ case-sensitive name. If multiple lists share the same name, Gobot shows the
 matching IDs. Reply with `Select Google Tasks list ID: <id>` as a standalone
 message in the same conversation, replacing `<id>` with the ID you choose.
 
-When your tool policy or Telegram settings require approval, a named creation
-request shows both the list name and ID. Check both before approving. Gobot
-checks the pair against Google again before creating the task and includes the
-list name in the confirmation. If the pair no longer matches, ask Gobot to
-discover the lists again. Requests that omit a list use Google's default list.
-Direct ID requests continue to work.
+Creating a task requires an interactive Telegram approval. Every approval shows
+the destination's current title and ID, including requests that use a direct ID
+or omit the list and use Google's default. When lists share a title, the approval
+shows how many share it. Gobot can pick a different list with the same name, so
+check the ID against your intended list before approving. Gobot verifies the
+approved pair against Google again before creating the task and includes the
+list name in the confirmation. If the pair has changed, discover the lists
+again and submit a new request. Open-task reads still accept a direct ID or use
+Google's default list when you omit the list.
 
 With custom OAuth grants, list discovery and reading tasks accept either
 `https://www.googleapis.com/auth/tasks.readonly` or

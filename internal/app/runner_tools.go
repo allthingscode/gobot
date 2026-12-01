@@ -95,6 +95,12 @@ func (r *AgentRunner) executeToolCallState(ctx context.Context, call toolCallSta
 }
 
 func (r *AgentRunner) runToolWithHooks(ctx context.Context, call toolCallState) (string, error) {
+	if _, ok := r.ToolsByName[call.name].(*CreateTaskTool); ok {
+		ctx = context.WithValue(ctx, taskCreationKey{}, &taskCreation{
+			userID:    call.userID,
+			requestID: fmt.Sprintf("%s:%d:%d", call.invocationID, call.iter, call.seqLen),
+		})
+	}
 	override, err := r.preToolStep(ctx, call)
 	if err != nil {
 		return "", fmt.Errorf("pre-tool hook: %w", err)

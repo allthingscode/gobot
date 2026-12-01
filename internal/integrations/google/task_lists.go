@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -58,6 +59,37 @@ func ListTaskLists(ctx context.Context, secretsRoot string) ([]TaskList, error) 
 		return nil, err
 	}
 	return fetchTaskLists(ctx, token, client)
+}
+
+// ResolveTaskListForCreate identifies the destination against a complete directory.
+// It returns the provider's title, concrete ID, and number of lists with that title.
+func ResolveTaskListForCreate(ctx context.Context, secretsRoot string, selection TaskListSelection) (TaskList, int, error) {
+	client := taskListClient(TimeoutClient)
+	token, err := taskRequestToken(ctx, secretsRoot, client)
+	if err != nil {
+		return TaskList{}, 0, err
+	}
+	lists, err := fetchTaskLists(ctx, token, client)
+	if err != nil {
+		return TaskList{}, 0, fmt.Errorf("resolve task list for creation: %w", err)
+	}
+	if selection.ID != "" && selection.ID != DefaultTaskListID {
+		return selection.match(lists)
+	}
+
+	var defaultList struct {
+		Kind string `json:"kind"`
+		TaskList
+	}
+	if err := apiGet(ctx, token, tasksBaseURL+"/users/@me/lists/"+DefaultTaskListID, client, &defaultList); err != nil {
+		return TaskList{}, 0, privateTaskError("default task list request", err)
+	}
+	selection.ID = defaultList.ID
+	list, matches, err := selection.match(lists)
+	if err != nil || defaultList.Kind != "tasks#taskList" || defaultList.Title != list.Title {
+		return TaskList{}, 0, fmt.Errorf("default task list does not match the accessible directory")
+	}
+	return list, matches, nil
 }
 
 // A redirect must not substitute a different directory or destination.
@@ -158,25 +190,26 @@ func (s TaskListSelection) resolve(ctx context.Context, token string, client *ht
 	if err != nil {
 		return "", fmt.Errorf("verify named task list: %w", err)
 	}
-	return s.match(lists)
+	list, _, err := s.match(lists)
+	return list.ID, err
 }
 
-func (s TaskListSelection) match(lists []TaskList) (string, error) {
+func (s TaskListSelection) match(lists []TaskList) (TaskList, int, error) {
+	index := slices.IndexFunc(lists, func(list TaskList) bool { return list.ID == s.ID })
+	if index < 0 || !ValidTaskListName(lists[index].Title) || (s.Name != "" && lists[index].Title != s.Name) {
+		return TaskList{}, 0, fmt.Errorf("task list name and ID no longer match an accessible list")
+	}
+	selected := lists[index]
 	matches := 0
-	found := false
 	for _, list := range lists {
-		if list.Title == s.Name {
+		if list.Title == selected.Title {
 			matches++
-			found = found || list.ID == s.ID
 		}
 	}
-	if !found {
-		return "", fmt.Errorf("task list name and ID no longer match an accessible list")
+	if s.Name != "" && matches > 1 && !s.Explicit {
+		return TaskList{}, 0, fmt.Errorf("multiple task lists have that name; explicit user selection of the exact ID is required")
 	}
-	if matches > 1 && !s.Explicit {
-		return "", fmt.Errorf("multiple task lists have that name; explicit user selection of the exact ID is required")
-	}
-	return s.ID, nil
+	return selected, matches, nil
 }
 
 func taskRequestToken(ctx context.Context, secretsRoot string, client *http.Client) (string, error) {

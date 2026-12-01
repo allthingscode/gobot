@@ -172,3 +172,62 @@ func TestFetchTaskListsCancellation(t *testing.T) {
 		})
 	}
 }
+
+//nolint:paralleltest // This test installs a package-level HTTP client.
+func TestResolveTaskListForCreate(t *testing.T) {
+	const (
+		directory = `{"kind":"tasks#taskLists","items":[{"id":"one","title":"Work"},{"id":"two","title":"Work"}]}`
+		alias     = `{"kind":"tasks#taskList","id":"two","title":"Work"}`
+	)
+	for _, tc := range []struct {
+		name, defaultBody, wantID, wantErr string
+		selection                          TaskListSelection
+		directoryStatus, defaultStatus     int
+		noToken                            bool
+	}{
+		{name: "default omitted", defaultBody: alias, wantID: "two"},
+		{name: "default alias", selection: TaskListSelection{ID: DefaultTaskListID}, defaultBody: alias, wantID: "two"},
+		{name: "direct ID with shared title", selection: TaskListSelection{ID: "one"}, wantID: "one"},
+		{name: "named choice", selection: TaskListSelection{ID: "two", Name: "Work", Explicit: true}, wantID: "two"},
+		{name: "duplicate name needs choice", selection: TaskListSelection{ID: "two", Name: "Work"}, wantErr: "explicit user selection"},
+		{name: "directory lookup failure", directoryStatus: http.StatusForbidden, wantErr: "HTTP 403"},
+		{name: "default lookup failure", defaultStatus: http.StatusNotFound, wantErr: "HTTP 404"},
+		{name: "unlisted default", defaultBody: `{"kind":"tasks#taskList","id":"missing","title":"Work"}`, wantErr: "does not match"},
+		{name: "missing credentials", noToken: true, wantErr: "google_token.json not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := TimeoutClient
+			TimeoutClient = &http.Client{Transport: rescheduleTransportFunc(func(r *http.Request) (*http.Response, error) {
+				switch r.URL.Path {
+				case "/tasks/v1/users/@me/lists":
+					return taskListTestResponse(tc.directoryStatus, directory), nil
+				case "/tasks/v1/users/@me/lists/@default":
+					return taskListTestResponse(tc.defaultStatus, tc.defaultBody), nil
+				default:
+					t.Fatalf("unexpected provider request %s", r.URL)
+					return nil, nil
+				}
+			})}
+			t.Cleanup(func() { TimeoutClient = old })
+			root := t.TempDir()
+			if !tc.noToken {
+				root = setupTestToken(t)
+			}
+			got, matches, err := ResolveTaskListForCreate(context.Background(), root, tc.selection)
+			assertTaskListResolution(t, got, matches, err, tc.wantID, tc.wantErr)
+		})
+	}
+}
+
+func assertTaskListResolution(t *testing.T, got TaskList, matches int, err error, wantID, wantErr string) {
+	t.Helper()
+	if wantErr != "" {
+		if got != (TaskList{}) || matches != 0 || err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("resolved %v with %d matches and error %v, want error %q", got, matches, err, wantErr)
+		}
+		return
+	}
+	if want := (TaskList{ID: wantID, Title: "Work"}); got != want || matches != 2 || err != nil {
+		t.Errorf("resolved %v with %d matches and error %v, want %v with two matches", got, matches, err, want)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/allthingscode/gobot/internal/agent"
+	"github.com/allthingscode/gobot/internal/bot"
 	"github.com/allthingscode/gobot/internal/integrations/google"
 	"github.com/allthingscode/gobot/internal/observability"
 	"github.com/allthingscode/gobot/internal/provider"
@@ -98,6 +99,80 @@ func taskListArgs(args map[string]any) (google.TaskListSelection, error) {
 	}
 
 	return google.TaskListSelection{ID: id, Name: name}, nil
+}
+
+type taskCreationKey struct{}
+
+type taskCreation struct {
+	userID    string
+	requestID string
+	title     string
+	notes     string
+	list      google.TaskListSelection
+}
+
+func (t *CreateTaskTool) authorizeCreation(ctx context.Context, session string, args map[string]any, policy agent.Policy, hitl *agent.HITLManager) error {
+	if policy.Evaluate(ctx, agent.PolicyContext{ToolName: t.Name(), SessionKey: session, Args: args}) == agent.PolicyDeny {
+		return fmt.Errorf("%w: task creation is not permitted", agent.ErrToolDenied)
+	}
+	if !bot.IsTelegramSession(session) {
+		return fmt.Errorf("%w: task creation requires interactive Telegram approval", agent.ErrToolDenied)
+	}
+	return t.approveCreation(ctx, session, args, hitl)
+}
+
+func (t *CreateTaskTool) approveCreation(ctx context.Context, session string, args map[string]any, hitl *agent.HITLManager) error {
+	creation, _ := ctx.Value(taskCreationKey{}).(*taskCreation)
+	if creation == nil {
+		return fmt.Errorf("%w: task creation requires a tool dispatch", agent.ErrToolDenied)
+	}
+	title, _ := args["title"].(string)
+	if strings.TrimSpace(title) == "" {
+		return fmt.Errorf("create_task: title is required")
+	}
+	list, err := parseTaskListSelection(ctx, session, creation.userID, args)
+	if err != nil {
+		return fmt.Errorf("create_task: %w", err)
+	}
+	destination, matches, err := google.ResolveTaskListForCreate(ctx, t.secretsRoot, list)
+	if err != nil {
+		return fmt.Errorf("create_task: %w", err)
+	}
+	notes, _ := args["notes"].(string)
+	approvalArgs := taskCreationApprovalArgs(creation.requestID, title, notes, destination, matches)
+	approved, err := hitl.RequestApproval(ctx, session, t.Name(), approvalArgs)
+	if err != nil {
+		return fmt.Errorf("create_task: %w", err)
+	}
+	if !approved {
+		return fmt.Errorf("%w: task creation approval not granted", agent.ErrToolDenied)
+	}
+
+	// For a direct ID with a shared title, this approval is the user's choice.
+	// Named requests already had to supply a user choice to reach approval.
+	creation.list = google.TaskListSelection{
+		ID: destination.ID, Name: destination.Title, Explicit: list.Explicit || (list.Name == "" && matches > 1),
+	}
+	creation.title, creation.notes = title, notes
+	return nil
+}
+
+func taskCreationApprovalArgs(requestID, title, notes string, list google.TaskList, matches int) map[string]any {
+	// The approval store keys decisions by arguments. A new logical call must
+	// receive its own approval even when its destination and task are identical.
+	args := map[string]any{
+		"request_id":    requestID,
+		"title":         title,
+		taskListIDArg:   list.ID,
+		taskListNameArg: list.Title,
+	}
+	if notes != "" {
+		args["notes"] = notes
+	}
+	if matches > 1 {
+		args["destination_warning"] = fmt.Sprintf("one of %d lists named '%s'", matches, list.Title)
+	}
+	return args
 }
 
 func traceGoogleTask[T any](ctx context.Context, tracer *observability.DispatchTracer, method string, run func(context.Context) (T, error)) (T, error) {

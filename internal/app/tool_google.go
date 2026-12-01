@@ -309,28 +309,23 @@ func (t *CreateTaskTool) Declaration() provider.ToolDeclaration {
 	}
 }
 
-func (t *CreateTaskTool) Execute(ctx context.Context, session, userID string, args map[string]any) (string, error) {
+func (t *CreateTaskTool) Execute(ctx context.Context, _, _ string, args map[string]any) (string, error) {
 	title, _ := args["title"].(string)
 	if strings.TrimSpace(title) == "" {
 		return "", fmt.Errorf("create_task: title is required")
 	}
 
-	notes, _ := args["notes"].(string)
-
-	list, err := parseTaskListSelection(ctx, session, userID, args)
-	if err != nil {
-		return "", fmt.Errorf("create_task: %w", err)
+	creation, _ := ctx.Value(taskCreationKey{}).(*taskCreation)
+	if creation == nil || creation.list.Name == "" {
+		return "", fmt.Errorf("create_task: %w: task creation requires destination approval", agent.ErrToolDenied)
 	}
 	id, err := traceGoogleTask(ctx, t.tracer, "CreateTask", func(ctx context.Context) (string, error) {
-		return google.CreateTaskInList(ctx, t.secretsRoot, list, title, notes)
+		return google.CreateTaskInList(ctx, t.secretsRoot, creation.list, creation.title, creation.notes)
 	})
 	if err != nil {
 		return "", fmt.Errorf("create_task: %w", err)
 	}
-	if list.Name != "" {
-		return fmt.Sprintf("Task created in Google Tasks list %q: %s (id: %s)", list.Name, title, id), nil
-	}
-	return fmt.Sprintf("Task created: %s (id: %s)", title, id), nil
+	return fmt.Sprintf("Task created in Google Tasks list %q: %s (id: %s)", creation.list.Name, creation.title, id), nil
 }
 
 // -- CompleteTaskTool -----------------------------------------------------------
