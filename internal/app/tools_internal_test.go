@@ -95,12 +95,13 @@ func TestAppendGmailTools_SendOnly(t *testing.T) {
 	}
 }
 
+//nolint:cyclop // Each registered tool has an independent side-effect assertion.
 func TestAppendCalendarTaskTools(t *testing.T) {
 	t.Parallel()
 	var tools []Tool
 	got := appendCalendarTaskTools("root", tools, nil)
-	if len(got) != 9 {
-		t.Errorf("expected 9 calendar/task tools, got %d", len(got))
+	if len(got) != 10 {
+		t.Errorf("expected 10 calendar/task tools, got %d", len(got))
 	}
 	registered := make(map[string]bool)
 	for _, tool := range got {
@@ -108,6 +109,9 @@ func TestAppendCalendarTaskTools(t *testing.T) {
 	}
 	if write, ok := registered[lookupPrimaryCalendarToolName]; !ok || write {
 		t.Fatal("primary lookup must be registered without side effects")
+	}
+	if write, ok := registered[findPrimaryOpenTimeToolName]; !ok || write {
+		t.Fatal("primary availability must be registered without side effects")
 	}
 	if !registered[rescheduleCalendarToolName] {
 		t.Fatal("reschedule must be registered as side-effecting")

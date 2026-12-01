@@ -70,6 +70,21 @@ You must enable the specific APIs for each service you want Gobot to use:
 
 ## Customizing OAuth Scopes
 
+### Finding primary-calendar open time
+
+`find_primary_calendar_open_time` checks only the primary calendar and returns a
+snapshot, not a booking guarantee. Supply both window endpoints as RFC3339
+timestamps with offsets matching an IANA time zone, and a whole-minute duration
+between 1 and 10080 minutes. The window may span at most seven elapsed days.
+Gobot should ask you for missing times or the zone. It returns the earliest
+candidate in each qualifying free gap, up to ten, and indicates truncation.
+Other calendars and working-hours preferences are not considered.
+
+The default `calendar` scope supports this query. The `calendar.readonly`,
+`calendar.events.freebusy`, and `calendar.freebusy` scopes are alternatives
+for this operation. If access is denied, the owner can update the configured
+scopes and consent screen and run `gobot reauth`; Gobot does not change grants.
+
 By default, `gobot reauth` requests full access to Gmail, Calendar, and Tasks. You can restrict the scopes by adding `google_scopes` to the `runtime` section of your `config.json`:
 
 ```json
