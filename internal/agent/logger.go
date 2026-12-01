@@ -86,7 +86,7 @@ func (l *MarkdownLogger) pruneOldSessions(now time.Time) error {
 		return fmt.Errorf("MarkdownLogger: read sessions dir %s: %w", l.sessionsDir, err)
 	}
 
-	cutoff := now.UTC().Truncate(24 * time.Hour).AddDate(0, 0, -maxSessionAgeDays)
+	cutoff := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -maxSessionAgeDays)
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
