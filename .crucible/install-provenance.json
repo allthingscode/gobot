@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "source_commit": "6482fb611de1ee7d58f528f7857d09be6c8a4bbe",
+  "source_commit": "e6a80a5e3fabcc6a1a772733b8d4659fd7d7f3cc",
   "files": {
     "docs/agent-discovery.md": {
       "hash": "8867cdbfac9a02236c68b090a09b0a2f4b740de47caf8c00f864c58a1a9174c8",
@@ -23,8 +23,8 @@
       "base_hash": "bc5e14061e59c1761a7b8bdc6653aa450c2a52c706209749411ae4b44f04f9b4"
     },
     "docs/config-reference.md": {
-      "hash": "f6cd2c5807e09fbd22e4ea53351fc85bbcdfdbf4f64ff9a4b30b31d6d20e960a",
-      "base_hash": "f6cd2c5807e09fbd22e4ea53351fc85bbcdfdbf4f64ff9a4b30b31d6d20e960a"
+      "hash": "80b165d1edb4868bfa67e1c7685a5d2503c2654bd47a224623a55d0922f5b8af",
+      "base_hash": "80b165d1edb4868bfa67e1c7685a5d2503c2654bd47a224623a55d0922f5b8af"
     },
     "docs/get-started.md": {
       "hash": "f5116cea26ffced2573b5e3b5a874b29c14cdad24a3bad0038b3db7618ef34b2",
@@ -55,12 +55,12 @@
       "base_hash": "1b83959c2d3b218c89f57faaa552608a35dee435cee03aeef91b19e83cecd2de"
     },
     "docs/orchestrators/claude.md": {
-      "hash": "819e3388acf1366673b3dced5ed5fe89cbec103f1bc607cb92f7b805f49b8b6d",
-      "base_hash": "819e3388acf1366673b3dced5ed5fe89cbec103f1bc607cb92f7b805f49b8b6d"
+      "hash": "78ed30cab71df5c7dc76eaef27a8435f7f2eef3f87a247866fb011af0d89e8ca",
+      "base_hash": "78ed30cab71df5c7dc76eaef27a8435f7f2eef3f87a247866fb011af0d89e8ca"
     },
     "docs/orchestrators/codex.md": {
-      "hash": "cb92de1764477983bdffd739f7158ca2cc856b20f05e2c1325d76baee454616c",
-      "base_hash": "cb92de1764477983bdffd739f7158ca2cc856b20f05e2c1325d76baee454616c"
+      "hash": "01b80786d69c5bff41cabe38124880e5665abcf41807731dc61937c0a6d98d0d",
+      "base_hash": "01b80786d69c5bff41cabe38124880e5665abcf41807731dc61937c0a6d98d0d"
     },
     "docs/orchestrators/grok.md": {
       "hash": "950eb412a5cff31b8f3cb2a2feb1a32788baac18ac5b0e8079c08e50d8b8dad8",
@@ -207,8 +207,8 @@
       "base_hash": "f5f721d89c4bcb77735c64fb8af1262c3fa2a1f1eef7147fe91ae6af625553f5"
     },
     "powershell/lib/codex-launch-outcome.ps1": {
-      "hash": "d9a4a9651fca504ee34e744247deced261dfe286cf88c4ebf055b0fca64ed540",
-      "base_hash": "d9a4a9651fca504ee34e744247deced261dfe286cf88c4ebf055b0fca64ed540"
+      "hash": "b120e3b38dbcbdb3fa7dad8b95eff96b903da2a7cf50833e5eccb45997d4ecbe",
+      "base_hash": "b120e3b38dbcbdb3fa7dad8b95eff96b903da2a7cf50833e5eccb45997d4ecbe"
     },
     "powershell/lib/codex-review-verdict.schema.json": {
       "hash": "fc3388e38c5114833a4b2859578aa93741117545685ab30d838abc41c75903e0",
@@ -327,8 +327,8 @@
       "base_hash": "1f4a66d8bafee0a7487d66925f619835f0c59e0ac5a69a00cc1eaf9a12491271"
     },
     "powershell/lib/session-output.ps1": {
-      "hash": "949b104872590583a12ded159e413f00c6c8485f2d538ebd4dfa5b019d492fb8",
-      "base_hash": "949b104872590583a12ded159e413f00c6c8485f2d538ebd4dfa5b019d492fb8"
+      "hash": "15e42aac743b906e35f25e116f2f34c51523215321a1f2c0ae4e8e4b9cd4c494",
+      "base_hash": "15e42aac743b906e35f25e116f2f34c51523215321a1f2c0ae4e8e4b9cd4c494"
     },
     "powershell/lib/task-checklist.ps1": {
       "hash": "7f2da42a7a4403639a311612a642ad989c602d8201ee4dcda5d7be410f0a8b52",
@@ -455,8 +455,8 @@
       "base_hash": "74dad29324e39923e956228dc9c0e399a3e79a70998c370812634d8267426f89"
     },
     "powershell/tests/codex-launch-outcome.tests.ps1": {
-      "hash": "5dea77d90c080e4abf4546462a119b84af9827172cd65b74ad8feaec6f71cac3",
-      "base_hash": "5dea77d90c080e4abf4546462a119b84af9827172cd65b74ad8feaec6f71cac3"
+      "hash": "db67a1e260b19752fb5077de647a8901240f67a7a61fdf269c735006a352d76d",
+      "base_hash": "db67a1e260b19752fb5077de647a8901240f67a7a61fdf269c735006a352d76d"
     },
     "powershell/tests/command-path-boundaries.tests.ps1": {
       "hash": "b4c29e2232d294e55324373300a0e9988c7ec758998b620d2134ff94d4d03fa7",
@@ -959,8 +959,8 @@
       "base_hash": "1d2248cc415a8e193f71ea5db4e72e53c581aa51f487a12fdbd315983ab3f62d"
     },
     "schemas/config.schema.json": {
-      "hash": "724fd7fc6d9292f72afe7031cbca01e61a95e32ba2fce63d0ccf8058d484d2a7",
-      "base_hash": "724fd7fc6d9292f72afe7031cbca01e61a95e32ba2fce63d0ccf8058d484d2a7"
+      "hash": "f0e355f5688dbcd2c5d292b88eed3b9e896e6967b3cce506e6f4ce452ad46283",
+      "base_hash": "f0e355f5688dbcd2c5d292b88eed3b9e896e6967b3cce506e6f4ce452ad46283"
     },
     "schemas/handoff.schema.json": {
       "hash": "6a7e18c06da66e3b8fc6ecb4964b790849a5327778caf9e8216c038e08576200",
@@ -1003,8 +1003,8 @@
       "base_hash": "4d03df710f52b7ad1cfea672816b46b927470e8cc854a7bd0f8d099d5cc32936"
     },
     "sops/orchestrator.md": {
-      "hash": "2a948d28316d64635c698b911c3870d482358504ea1082cd93a59cbdbcba5273",
-      "base_hash": "2a948d28316d64635c698b911c3870d482358504ea1082cd93a59cbdbcba5273"
+      "hash": "85fea8d665aa5b2fd51a7019eeba294575dfbcd7a0e19983eb6b425b8c6e631c",
+      "base_hash": "85fea8d665aa5b2fd51a7019eeba294575dfbcd7a0e19983eb6b425b8c6e631c"
     },
     "sops/README.md": {
       "hash": "fbc309790f8bbd804a7744d7144bd4d7d18198957d59f05c590bb1cf8a0db39e",

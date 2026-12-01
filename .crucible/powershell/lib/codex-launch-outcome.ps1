@@ -243,10 +243,12 @@ function Get-CodexLaunchOutcomeCore {
             return New-CodexLaunchRecord -Status "USAGE_LIMIT" -ExitCode 5 -Color "Yellow" `
                 -Detail @($exitLine, ("resets: " + $resetText), ("retry_not_before: " + $retryText), $transcriptLine) -Advice @(
                 "The Codex account hit its usage limit. This is NOT a runtime fault and NOT a review",
-                "verdict; -Preflight and a runtime fix will not help. Stop, tell the human the reset time,",
-                ("and do not relaunch or rerun before " + $retryText + " (at least one full minute past the reset)."),
-                "After that, re-dispatch this phase: any uncommitted work the run left in the working",
-                "tree is kept and can be continued."
+                "verdict; -Preflight and a runtime fix will not help. Tell the human the reset time.",
+                "Schedule a relaunch for retry_not_before or later; re-dispatch the same phase, model,",
+                "effort, and prompt source without a new go, continuing the uncommitted work left behind.",
+                ("Never relaunch early: do not relaunch or rerun before " + $retryText + " (retry_not_before)."),
+                "If you cannot schedule a wake-up, tell the human so the human relaunches. If the",
+                "resumed run hits the limit again, repeat this procedure."
             )
         }
         $marker = Test-InfraFailure -Text $output

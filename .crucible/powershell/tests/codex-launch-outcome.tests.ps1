@@ -119,6 +119,12 @@ try {
         }
     }
 
+    $results += Run-Test -Name "Usage-limit advice schedules the same phase to resume" -Body {
+        $record = Get-CodexLaunchOutcome -Evidence (New-Evidence @{ ExitCode = 1; Output = $usageText })
+        $advice = $record.Advice -join " "
+        Assert-Result -Name "resume advice covers the scheduled procedure" -Condition ($advice.Contains("Schedule a relaunch for retry_not_before or later") -and $advice.Contains("same phase, model, effort, and prompt source without a new go") -and $advice.Contains("do not relaunch or rerun before 11:38 PM") -and $advice.Contains("human relaunches") -and $advice.Contains("repeat this procedure") -and $advice -notmatch '\bStop\b') -FailureMessage ("advice: " + $advice)
+    }
+
     $results += Run-Test -Name "The usage-limit text matches only real apostrophe spellings" -Body {
         $rest = " hit your usage limit. Try again at 2:15 AM."
         foreach ($apostrophe in @("'", [string][char]0x2019)) {

@@ -393,7 +393,7 @@ orchestration:
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `approval` | `per-phase` or `to-gate` | `per-phase` | `per-phase`: the orchestrator waits for a "go" before every dispatch. `to-gate`: one "go" starts an item, and the orchestrator then runs each phase at the recommended level until a gate, an escalation, a launcher status other than `SUCCESS`, or a surprise. |
+| `approval` | `per-phase` or `to-gate` | `per-phase` | `per-phase`: the orchestrator waits for a "go" before every dispatch except a scheduled `USAGE_LIMIT` resume. `to-gate`: one "go" starts an item, and the orchestrator then runs each phase at the recommended level until a gate, an escalation, a launcher status other than `SUCCESS` or `USAGE_LIMIT`, or a surprise. |
 
 `crucible.ps1 -Init` prints the mode in effect as an `[APPROVAL MODE]` line, and prints `per-phase` for the dispatch that follows a gate whatever the setting. Gate decisions are never automatic. Any other value is an error, at `-Init` and in `validate-config.ps1`. See "Approval mode" in `sops/orchestrator.md` Step 3.
 

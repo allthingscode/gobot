@@ -74,9 +74,9 @@ function Write-NextStep {
             }
         }
         if ($ApprovalMode -eq "to-gate") {
-            Write-Host '[APPROVAL MODE] to-gate - the human''s "go" for this item covers this dispatch. Still stop at a gate, an escalation, a launcher status other than SUCCESS, or a surprise.' -ForegroundColor Cyan
+            Write-Host '[APPROVAL MODE] to-gate - the human''s "go" for this item covers this dispatch. Still stop at a gate, an escalation, a launcher status other than SUCCESS or USAGE_LIMIT, or a surprise.' -ForegroundColor Cyan
         } elseif ($ApprovalMode -eq "per-phase") {
-            Write-Host '[APPROVAL MODE] per-phase - report to the human and wait for an explicit "go" before this dispatch.' -ForegroundColor Cyan
+            Write-Host '[APPROVAL MODE] per-phase - report to the human and wait for an explicit "go" before this dispatch, except a scheduled USAGE_LIMIT resume.' -ForegroundColor Cyan
         }
         Write-Host ""
         Write-Quiet ("[NEXT PIPELINE STEP] Run at session end (also saved to " + $nsFile + "):") -ForegroundColor DarkGray

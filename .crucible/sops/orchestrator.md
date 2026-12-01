@@ -107,12 +107,12 @@ Model:       {tier from operating manual model selection table}
 Ready to dispatch {Role}. Say "go" to continue, or redirect.
 ```
 
-This is not a formality. The human is the Pilot in Command. Every dispatch is a decision they make, not one you make on their behalf. Wait for an explicit "go" or redirect before proceeding.
+This is not a formality. The human is the Pilot in Command. Follow the approval mode below for when to wait for an explicit "go" or redirect; a scheduled resume after `USAGE_LIMIT` needs no new "go".
 
 **Approval mode.** `crucible.ps1 -Init` prints `[APPROVAL MODE]` next to the dispatch command. Read it on every step; do not carry it in memory.
 
-- `per-phase` (the default) - follow this step as written: report and wait for a "go" before every dispatch.
-- `to-gate` - the human has chosen, in their personal `.crucible/config.local.yaml` (`orchestration.approval`), to approve a whole item at once. Ask for a "go" once, before the item's first dispatch. After that, give the status report above and dispatch without waiting, at the recommended level, until the item reaches a gate. Stop and wait for the human on: the Research Gate, the Human Gate, a Circuit Breaker Gate or escalation, a launcher status other than `SUCCESS`, a Step 5 check that fails, and anything else that surprises you. Crucible prints `per-phase` for the dispatch that follows a gate, so that dispatch always waits for a fresh "go".
+- `per-phase` (the default) - follow this step as written: report and wait for a "go" before every dispatch, except a scheduled resume after `USAGE_LIMIT` as described below.
+- `to-gate` - the human has chosen, in their personal `.crucible/config.local.yaml` (`orchestration.approval`), to approve a whole item at once. Ask for a "go" once, before the item's first dispatch. After that, give the status report above and dispatch without waiting, at the recommended level, until the item reaches a gate. Stop and wait for the human on: the Research Gate, the Human Gate, a Circuit Breaker Gate or escalation, a launcher status other than `SUCCESS` or `USAGE_LIMIT`, a Step 5 check that fails, and anything else that surprises you. Crucible prints `per-phase` for the dispatch that follows a gate, so that dispatch always waits for a fresh "go".
 
 The mode only removes the wait between phases. It never decides a gate, picks a different level, or starts the next backlog item.
 
@@ -131,10 +131,12 @@ via a Crucible launcher rather than a native sub-agent. The launcher reports an 
 continue), or `STATUS=NO_HANDOFF` (exit 4) when a grooming, implementation or verification run
 ended without completing its phase: read its last message, which says whether it stopped to ask,
 escalated, or quit, and bring that to the human (after the human decides an escalation, record the answer as `Decision:` under `### ESCALATION` in the phase's `task.md`, update the spec if scope changed, then re-dispatch the same phase); or `STATUS=USAGE_LIMIT` (exit 5) when the Codex
-account hit its usage limit: this is not a runtime fault, so stop, tell the human the reset time the
-launcher prints, and do not relaunch or rerun until at least one full minute after it (the launcher
-prints that time as `retry_not_before`; uncommitted work the run left in the working tree is kept and
-can be continued then). The launcher prints `STATUS=RUNNING` when Codex starts; the last STATUS line it prints is the outcome. See the tool-specific doc for the launch command and preflight. If the launch result never reaches you (the shell reports an error or no output), read `codex-launch-status.txt` in the phase's session directory: `STATUS=RUNNING` with a live `launcher_pid` means the launch is still going, so wait for that process; otherwise the file holds the final STATUS line. The verdict-not-label rule in Step 5 applies.
+account hit its usage limit: this is not a runtime fault. Tell the human the reset time, schedule a
+relaunch for `retry_not_before` or later, and re-dispatch the same phase with the same model,
+effort and prompt source, continuing from any uncommitted work the run left. This needs no new "go"
+under `to-gate` or `per-phase`. Never relaunch before `retry_not_before`. If you cannot schedule a
+wake-up, say so and the human relaunches. If the resumed run hits the limit again, repeat this
+procedure. This scheduled resume is not a stop under either approval mode. The launcher prints `STATUS=RUNNING` when Codex starts; the last STATUS line it prints is the outcome. See the tool-specific doc for the launch command and preflight. If the launch result never reaches you (the shell reports an error or no output), read `codex-launch-status.txt` in the phase's session directory: `STATUS=RUNNING` with a live `launcher_pid` means the launch is still going, so wait for that process; otherwise the file holds the final STATUS line. The verdict-not-label rule in Step 5 applies.
 
 ### Step 5 - Verify specialist output and track budget
 

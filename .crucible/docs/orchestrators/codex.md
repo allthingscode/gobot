@@ -28,9 +28,12 @@ never mistaken for a review verdict. `STATUS=ADVANCE_INCOMPLETE` means the hando
 specialist's `crucible.ps1 -Init` was cut off before the next phase started; run the `-Init` command it
 prints. `STATUS=NO_HANDOFF` (exit 4) means a grooming, implementation or verification run ended
 without completing its phase; read its last message. `STATUS=USAGE_LIMIT` (exit 5) means the Codex
-account hit its usage limit, not that the runtime is broken: stop, tell the human the reset time it
-prints, and do not relaunch or rerun until at least one full minute after it (the launcher prints that
-time as `retry_not_before`); uncommitted work the run left in the working tree is kept. The launcher prints
+account hit its usage limit, not that the runtime is broken. Tell the human the reset time, schedule
+a relaunch for `retry_not_before` or later, and re-dispatch the same phase with the same model,
+effort and prompt source, continuing from any uncommitted work the run left. This needs no new "go"
+under `to-gate` or `per-phase`. Never relaunch before `retry_not_before`. If you cannot schedule a
+wake-up, say so and the human relaunches. If the resumed run hits the limit again, repeat this
+procedure. The launcher prints
 `STATUS=RUNNING` when Codex starts, and the last STATUS line it prints is the outcome. It writes the same
 STATUS line and fields to `codex-launch-status.txt` in the session directory, with `STATUS=RUNNING` and its
 process ID while the run is in progress, so a lost stdout does not lose the result. Run `launch-codex-specialist.ps1 -Preflight -Model {model}` first.

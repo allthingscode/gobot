@@ -174,10 +174,12 @@ launch status.
    completing its phase: no handoff was processed. Read its last message (it may have stopped to ask a
    question, escalated, or quit early) and bring it to the human; it is not a verdict.
    `STATUS=USAGE_LIMIT` (exit 5) means the Codex account hit its usage limit; it is not a runtime
-   fault, so do not run the preflight or fix anything. Stop, tell the human the reset time the
-   launcher prints, and do not relaunch or rerun until at least one full minute after it (the launcher
-   prints that time as `retry_not_before`). Uncommitted work the run left in the working tree is kept;
-   after that time, re-dispatch and the specialist can continue from it.
+   fault, so do not run the preflight or fix anything. Tell the human the reset time, schedule a
+   relaunch for `retry_not_before` or later, and re-dispatch the same phase with the same model,
+   effort and prompt source, continuing from any uncommitted work the run left. This needs no new
+   "go" under `to-gate` or `per-phase`. Never relaunch before `retry_not_before`. If you cannot
+   schedule a wake-up, say so and the human relaunches. If the resumed run hits the limit again,
+   repeat this procedure.
    If the launch result never reaches you (the shell reports an error or no output), read `codex-launch-status.txt` in the phase's session directory: `STATUS=RUNNING` with a live `launcher_pid` means the launch is still going, so wait for that process; otherwise the file holds the final STATUS line.
 
 Everything after the launch (gate signal, `task.md` checkpoints, handoff glob, Crucible output verification) is
