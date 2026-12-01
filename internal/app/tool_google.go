@@ -100,6 +100,9 @@ func (t *rescheduleCalendarTool) executeApproved(ctx context.Context, session st
 	err := t.reschedule(ctx, t.secretsRoot, eventID, start, end, func(ctx context.Context, event google.PrimaryCalendarEvent) error {
 		return approveCalendarReschedule(ctx, hitl, session, event, start, end)
 	})
+	if errors.Is(err, google.ErrCalendarConflict) {
+		return "", fmt.Errorf("calendar reschedule: %w", bot.ErrCalendarConflict)
+	}
 	if err != nil {
 		return "", fmt.Errorf("calendar reschedule: %w", err)
 	}
@@ -121,7 +124,7 @@ func approveCalendarReschedule(ctx context.Context, hitl *agent.HITLManager, ses
 		return fmt.Errorf("calendar approval: %w", err)
 	}
 	if !approved {
-		return fmt.Errorf("%w: calendar selection and reschedule rejected", agent.ErrToolDenied)
+		return &bot.RejectedActionError{Action: rescheduleCalendarToolName, Cause: agent.ErrToolDenied}
 	}
 	return nil
 }

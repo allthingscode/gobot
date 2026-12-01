@@ -216,6 +216,9 @@ func runConditionalPatchCase(t *testing.T, status int) {
 	if (err != nil) != (status != http.StatusOK) || patches.Load() != 1 {
 		t.Fatalf("status=%d err=%v patches=%d", status, err, patches.Load())
 	}
+	if errors.Is(err, ErrCalendarConflict) != (status == http.StatusPreconditionFailed) {
+		t.Errorf("conflict identity for status %d: %v", status, err)
+	}
 	assertCalendarPreservedFields(t, original, fields)
 }
 

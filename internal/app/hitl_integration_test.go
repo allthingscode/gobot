@@ -22,6 +22,7 @@ import (
 
 const (
 	calendarCancelAction = "cancel"
+	calendarRejectAction = "reject"
 	forgedCalendarValue  = "forged"
 )
 
@@ -83,7 +84,7 @@ func TestCalendarRescheduleHITL(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []calendarHITLCase{
 		{name: "human selects ambiguous second match", prompt: true, success: true},
-		{name: "reject selection", prompt: true, action: "reject"},
+		{name: "reject selection", prompt: true, action: calendarRejectAction},
 		{name: calendarCancelAction, prompt: true, action: calendarCancelAction},
 		{name: "timeout", prompt: true, action: "deadline"},
 		{name: "policy deny", policy: "deny"},
@@ -101,6 +102,7 @@ func TestCalendarRescheduleHITL(t *testing.T) {
 	}
 }
 
+//nolint:gocognit,cyclop // exercises the approval lifecycle across all failure modes
 func runCalendarHITLCase(t *testing.T, tc calendarHITLCase) {
 	t.Helper()
 	if tc.session == "" {
@@ -147,6 +149,19 @@ func runCalendarHITLCase(t *testing.T, tc calendarHITLCase) {
 			}
 		})
 	}
+	select {
+	case err := <-done:
+		var rejection *bot.RejectedActionError
+		if errors.As(err, &rejection) != (tc.action == calendarRejectAction) {
+			t.Errorf("rejection classification: %v", err)
+		}
+		if tc.action == calendarRejectAction && (!errors.Is(err, agent.ErrToolDenied) || rejection.Action != rescheduleCalendarToolName) {
+			t.Errorf("rejection lost identity: %v", err)
+		}
+		done <- err
+	case <-time.After(5 * time.Second):
+		t.Fatal("reschedule did not finish")
+	}
 	assertCalendarHITLResult(t, done, &writes, tc.success)
 	select {
 	case <-api.requests:
@@ -174,7 +189,7 @@ func finishCalendarApproval(t *testing.T, hitl *agent.HITLManager, ctx context.C
 		return
 	}
 	index := 0
-	if action == "reject" {
+	if action == calendarRejectAction {
 		index = 1
 	}
 	if err := hitl.HandleCallback(ctx, bot.InboundCallback{ChatID: 123, Data: request.buttons[0][index].Data}); err != nil {
@@ -418,10 +433,18 @@ func hitlLoopContext(action string) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), timeout)
 }
 
+//nolint:cyclop // checks each independent failure mode and execution outcome
 func assertHITLLoopResult(t *testing.T, tc hitlLoopCase, err error, calls int32) {
 	t.Helper()
 	if (err != nil) != tc.denied {
 		t.Fatalf("runner error = %v, denied = %v", err, tc.denied)
+	}
+	var rejection *bot.RejectedActionError
+	if errors.As(err, &rejection) != (tc.action == calendarRejectAction) {
+		t.Fatalf("unexpected rejection classification: %v", err)
+	}
+	if tc.action == calendarRejectAction && (!errors.Is(err, agent.ErrToolDenied) || rejection.Action != tc.tool) {
+		t.Fatalf("rejection identity lost: %v", err)
 	}
 	if tc.action == "cancel" && !errors.Is(err, context.Canceled) {
 		t.Fatalf("lost cancellation cause: %v", err)
@@ -448,7 +471,7 @@ func completeHITLLoopRequest(t *testing.T, ctx context.Context, cancel context.C
 		return
 	}
 	index := 0
-	if action == "reject" {
+	if action == calendarRejectAction {
 		index = 1
 	}
 	if err := hitl.HandleCallback(ctx, bot.InboundCallback{ChatID: 123, Data: buttons[0][index].Data}); err != nil {
@@ -459,7 +482,7 @@ func completeHITLLoopRequest(t *testing.T, ctx context.Context, cancel context.C
 func TestHITLRunnerChannelWrites(t *testing.T) {
 	t.Parallel()
 	for _, tool := range []string{"shell_exec", "send_email", "google_calendar_create_event", "custom_write"} {
-		for _, action := range []string{"approve", "reject", "cancel", hitlDeadlineAction} {
+		for _, action := range []string{"approve", calendarRejectAction, "cancel", hitlDeadlineAction} {
 			t.Run(tool+"/"+action, func(t *testing.T) {
 				t.Parallel()
 				runHITLLoopCase(t, hitlLoopCase{tool: tool, session: "telegram:123:456", action: action,
@@ -633,5 +656,37 @@ rules:
 	}
 	if got != "" {
 		t.Errorf("expected empty string (continue to execution), got: %q", got)
+	}
+}
+
+func TestCalendarConflictPropagatesThroughRunner(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		failure  error
+		conflict bool
+	}{
+		{"conflict", google.ErrCalendarConflict, true},
+		{"other provider error", errors.New("private provider error"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runner, _, _, _ := newHITLLoop(t, hitlLoopCase{tool: rescheduleCalendarToolName, enabled: true})
+			api := &calendarApprovalAPI{requests: make(chan calendarApprovalRequest, 1)}
+			_, _, err := SetupHooks(runner.Cfg, runner, &agent.SessionManager{}, api, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner.SetTools([]Tool{&rescheduleCalendarTool{reschedule: func(context.Context, string, string, string, string, func(context.Context, google.PrimaryCalendarEvent) error) error {
+				return fmt.Errorf("provider: %w", tc.failure)
+			}}})
+			_, err = runner.executeSingleToolCall(context.Background(), "telegram:123", "", rescheduleCalendarToolName, calendarRescheduleArgs(), 0, 0)
+			if errors.Is(err, bot.ErrCalendarConflict) != tc.conflict {
+				t.Fatalf("conflict classification: %v", err)
+			}
+			if !tc.conflict && !errors.Is(err, tc.failure) {
+				t.Fatalf("provider error lost: %v", err)
+			}
+		})
 	}
 }

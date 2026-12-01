@@ -350,6 +350,14 @@ func (b *Bot) handleAndSend(ctx context.Context, sessionKey string, msg InboundM
 	reply, err := b.handler.Handle(ctx, sessionKey, msg)
 	if err != nil {
 		handleErr := fmt.Errorf("handle: %w", err)
+		if text, expected := expectedOutcome(err); expected && ctx.Err() == nil {
+			out := OutboundMessage{ChatID: msg.ChatID, ThreadID: msg.ThreadID, ReplyToID: msg.MessageID, Text: text}
+			if sendErr := b.api.Send(ctx, out); sendErr != nil {
+				return errors.Join(handleErr, fmt.Errorf("send expected outcome: %w", sendErr))
+			}
+			slog.Info("bot: expected outcome delivered", logattr.SessionKey(sessionKey), slog.String("outcome", text))
+			return nil
+		}
 		if ctx.Err() == nil {
 			out := OutboundMessage{
 				ChatID:    msg.ChatID,
