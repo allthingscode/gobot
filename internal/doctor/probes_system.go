@@ -160,6 +160,13 @@ var livenessStatFn = os.Stat
 // A missing file is treated as OK: on a cold start or fresh restart the heartbeat
 // has not written LIVENESS yet, so there is no staleness to report.
 func checkLivenessStaleness(cfg *config.Config) Result {
+	return checkLivenessStalenessAt(cfg, time.Now)
+}
+
+func checkLivenessStalenessAt(cfg *config.Config, now func() time.Time) Result {
+	if !cfg.Heartbeat.Enabled {
+		return Result{Name: "liveness staleness", OK: true, Detail: "heartbeat disabled"}
+	}
 	livenessPath := filepath.Join(cfg.StorageRoot(), "LIVENESS")
 
 	info, err := livenessStatFn(livenessPath)
@@ -180,7 +187,7 @@ func checkLivenessStaleness(cfg *config.Config) Result {
 	}
 
 	threshold := 2 * cfg.HeartbeatInterval()
-	age := time.Since(info.ModTime())
+	age := now().Sub(info.ModTime())
 	if age > threshold {
 		return Result{
 			Name:        "liveness staleness",

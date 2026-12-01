@@ -1059,85 +1059,69 @@ func TestCheckSecretsRoundtrip_Mismatch(t *testing.T) {
 
 // ── checkLivenessStaleness ───────────────────────────────────────────────────
 
-func cfgWithHeartbeat(root, interval string) *config.Config {
-	cfg := cfgWithRoot(root)
-	cfg.Heartbeat.Interval = interval
-	return cfg
-}
-
-func TestCheckLivenessStaleness_Missing(t *testing.T) {
-	t.Parallel()
-	r := checkLivenessStaleness(cfgWithRoot(t.TempDir()))
-	if !r.OK {
-		t.Errorf("expected OK=true when LIVENESS file is absent (cold start), got: %+v", r)
-	}
-	if r.Critical {
-		t.Error("liveness staleness check must be advisory (non-critical)")
-	}
-	if !strings.Contains(r.Detail, "cold start") {
-		t.Errorf("expected cold-start detail, got: %s", r.Detail)
-	}
-}
-
-func TestCheckLivenessStaleness_Fresh(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	path := filepath.Join(root, "LIVENESS")
-	if err := os.WriteFile(path, []byte("ok\n"), 0o600); err != nil {
+//nolint:paralleltest // overrides the package-global stat seam
+func TestCheckLivenessStaleness(t *testing.T) {
+	fixedNow := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "LIVENESS")
+	if err := os.WriteFile(path, []byte("ok"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	originalStat := livenessStatFn
+	t.Cleanup(func() { livenessStatFn = originalStat })
 
-	r := checkLivenessStaleness(cfgWithHeartbeat(root, "15m"))
-	if !r.OK {
-		t.Errorf("expected OK=true for fresh LIVENESS file, got: %+v", r)
+	tests := []struct {
+		name        string
+		enabled     bool
+		age         time.Duration
+		statErr     error
+		wantOK      bool
+		detail      string
+		remediation string
+		wantStat    bool
+	}{
+		{name: "disabled stale", age: 10 * time.Minute, wantOK: true, detail: "heartbeat disabled"},
+		{name: "disabled missing", statErr: os.ErrNotExist, wantOK: true, detail: "heartbeat disabled"},
+		{name: "disabled inaccessible", statErr: os.ErrPermission, wantOK: true, detail: "heartbeat disabled"},
+		{name: "enabled missing", enabled: true, statErr: os.ErrNotExist, wantOK: true, detail: "cold start", wantStat: true},
+		{name: "enabled stat error", enabled: true, statErr: os.ErrPermission, detail: "cannot stat", remediation: "permissions", wantStat: true},
+		{name: "enabled fresh", enabled: true, age: time.Minute, wantOK: true, detail: "LIVENESS updated", wantStat: true},
+		{name: "enabled threshold", enabled: true, age: 2 * time.Minute, wantOK: true, detail: "LIVENESS updated", wantStat: true},
+		{name: "enabled just stale", enabled: true, age: 2*time.Minute + time.Second, detail: "last updated", remediation: "heartbeat may be stalled", wantStat: true},
+		{name: "enabled stale", enabled: true, age: 10 * time.Minute, detail: "last updated", remediation: "heartbeat may be stalled", wantStat: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			modified := fixedNow.Add(-tt.age)
+			if err := os.Chtimes(path, modified, modified); err != nil {
+				t.Fatal(err)
+			}
+			called := false
+			livenessStatFn = func(name string) (os.FileInfo, error) {
+				called = true
+				if tt.statErr != nil {
+					return nil, tt.statErr
+				}
+				return os.Stat(name)
+			}
+			cfg := cfgWithRoot(filepath.Dir(path))
+			cfg.Heartbeat.Enabled = tt.enabled
+			cfg.Heartbeat.Interval = "1m"
+			result := checkLivenessStalenessAt(cfg, func() time.Time { return fixedNow })
+			assertLivenessResult(t, result, tt.wantOK, tt.detail, tt.remediation)
+			if called != tt.wantStat {
+				t.Errorf("stat called = %t, want %t", called, tt.wantStat)
+			}
+		})
 	}
 }
 
-func TestCheckLivenessStaleness_Stale(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	path := filepath.Join(root, "LIVENESS")
-	if err := os.WriteFile(path, []byte("ok\n"), 0o600); err != nil {
-		t.Fatal(err)
+func assertLivenessResult(t *testing.T, result Result, wantOK bool, detail, remediation string) {
+	t.Helper()
+	if result.Name != "liveness staleness" || result.OK != wantOK || result.Critical || !strings.Contains(result.Detail, detail) {
+		t.Errorf("unexpected result: %+v", result)
 	}
-	// With a 1m interval the threshold is 2m; set mtime 10m in the past.
-	old := time.Now().Add(-10 * time.Minute)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatal(err)
-	}
-
-	r := checkLivenessStaleness(cfgWithHeartbeat(root, "1m"))
-	if r.OK {
-		t.Errorf("expected OK=false for stale LIVENESS file, got: %+v", r)
-	}
-	if r.Critical {
-		t.Error("liveness staleness check must be advisory (non-critical)")
-	}
-	if !strings.Contains(r.Detail, "threshold") {
-		t.Errorf("expected staleness detail to mention threshold, got: %s", r.Detail)
-	}
-	if r.Remediation == "" {
-		t.Error("expected a remediation hint for a stale heartbeat")
-	}
-}
-
-//nolint:paralleltest // mutates the package-global livenessStatFn seam; must not run concurrently with other liveness tests
-func TestCheckLivenessStaleness_StatError(t *testing.T) {
-	orig := livenessStatFn
-	t.Cleanup(func() { livenessStatFn = orig })
-	livenessStatFn = func(string) (os.FileInfo, error) {
-		return nil, errors.New("permission denied")
-	}
-
-	r := checkLivenessStaleness(cfgWithRoot(t.TempDir()))
-	if r.OK {
-		t.Errorf("expected OK=false when stat returns a non-NotExist error, got: %+v", r)
-	}
-	if r.Critical {
-		t.Error("liveness staleness check must be advisory (non-critical)")
-	}
-	if r.Remediation == "" {
-		t.Error("expected a remediation hint when LIVENESS cannot be read")
+	if remediation == "" && result.Remediation != "" || remediation != "" && !strings.Contains(result.Remediation, remediation) {
+		t.Errorf("unexpected remediation: %q", result.Remediation)
 	}
 }
 
