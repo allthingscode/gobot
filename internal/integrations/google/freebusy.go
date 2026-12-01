@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"time"
 	_ "time/tzdata"
@@ -27,6 +28,20 @@ type OpenTimeResult struct {
 	Truncated bool           `json:"truncated"`
 }
 
+// Require RFC3339 syntax and offset ranges that time.Parse accepts leniently.
+var strictRFC3339 = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
+
+func parseStrictRFC3339(value string) (time.Time, error) {
+	if !strictRFC3339.MatchString(value) {
+		return time.Time{}, fmt.Errorf("invalid RFC3339 timestamp")
+	}
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parse RFC3339 timestamp: %w", err)
+	}
+	return parsed, nil
+}
+
 // ValidateOpenTimeRequest validates all inputs before authentication.
 //
 //nolint:cyclop,gocritic // Each boundary condition is checked before authentication.
@@ -38,11 +53,11 @@ func ValidateOpenTimeRequest(r OpenTimeRequest) (time.Time, time.Time, *time.Loc
 	if err != nil {
 		return time.Time{}, time.Time{}, nil, fmt.Errorf("invalid time_zone: %w", err)
 	}
-	start, err := time.Parse(time.RFC3339, r.StartTime)
+	start, err := parseStrictRFC3339(r.StartTime)
 	if err != nil {
 		return time.Time{}, time.Time{}, nil, fmt.Errorf("invalid start_time: %w", err)
 	}
-	end, err := time.Parse(time.RFC3339, r.EndTime)
+	end, err := parseStrictRFC3339(r.EndTime)
 	if err != nil {
 		return time.Time{}, time.Time{}, nil, fmt.Errorf("invalid end_time: %w", err)
 	}
@@ -98,16 +113,16 @@ func findPrimaryOpenTime(ctx context.Context, root string, r OpenTimeRequest, cl
 	if err := ctx.Err(); err != nil {
 		return OpenTimeResult{}, fmt.Errorf("calendar availability: %w", err)
 	}
-	responseMin, e1 := time.Parse(time.RFC3339, response.TimeMin)
-	responseMax, e2 := time.Parse(time.RFC3339, response.TimeMax)
+	responseMin, e1 := parseStrictRFC3339(response.TimeMin)
+	responseMax, e2 := parseStrictRFC3339(response.TimeMax)
 	primary := response.Calendars["primary"]
 	if e1 != nil || e2 != nil || !responseMin.Equal(start) || !responseMax.Equal(end) || len(response.Groups) != 0 || len(response.Calendars) != 1 || primary == nil || primary.Busy == nil || len(primary.Errors) != 0 {
 		return OpenTimeResult{}, fmt.Errorf("calendar availability: incomplete or invalid FreeBusy response")
 	}
 	intervals := make([]timeInterval, 0, len(*primary.Busy))
 	for _, b := range *primary.Busy {
-		a, e1 := time.Parse(time.RFC3339, b.Start)
-		z, e2 := time.Parse(time.RFC3339, b.End)
+		a, e1 := parseStrictRFC3339(b.Start)
+		z, e2 := parseStrictRFC3339(b.End)
 		if e1 != nil || e2 != nil || !z.After(a) {
 			return OpenTimeResult{}, fmt.Errorf("calendar availability: invalid busy interval")
 		}
