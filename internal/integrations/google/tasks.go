@@ -27,16 +27,31 @@ func ListTasks(ctx context.Context, secretsRoot, tasklistID string) ([]Task, err
 }
 
 func listTasksWithClient(ctx context.Context, secretsRoot, tasklistID string, client *http.Client) ([]Task, error) {
-	token, err := bearerTokenWithClient(ctx, secretsRoot, client)
+	return listTasksInList(ctx, secretsRoot, TaskListSelection{ID: tasklistID}, client)
+}
+
+// ListTasksInList lists open tasks after verifying any named selection.
+func ListTasksInList(ctx context.Context, secretsRoot string, list TaskListSelection) ([]Task, error) {
+	return listTasksInList(ctx, secretsRoot, list, TimeoutClient)
+}
+
+func listTasksInList(ctx context.Context, secretsRoot string, list TaskListSelection, client *http.Client) ([]Task, error) {
+	if list.Name != "" {
+		client = taskListClient(client)
+	}
+	token, err := taskRequestToken(ctx, secretsRoot, client)
 	if err != nil {
-		return nil, fmt.Errorf("tasks auth: %w", err)
+		return nil, err
 	}
-
-	if tasklistID == "" {
-		tasklistID = "@default" //nolint:goconst // Google API default task list identifier
+	tasklistID, err := list.resolve(ctx, token, client)
+	if err != nil {
+		return nil, err
 	}
+	return fetchOpenTasks(ctx, token, tasklistID, client)
+}
 
-	apiURL := fmt.Sprintf("%s/lists/%s/tasks", tasksBaseURL, tasklistID)
+func fetchOpenTasks(ctx context.Context, token, tasklistID string, client *http.Client) ([]Task, error) {
+	apiURL := fmt.Sprintf("%s/lists/%s/tasks", tasksBaseURL, url.PathEscape(tasklistID))
 	query := url.Values{"showCompleted": {"false"}, "showHidden": {"false"}}
 	tasks := make([]Task, 0)
 	seenTokens := make(map[string]struct{})
@@ -52,7 +67,7 @@ func listTasksWithClient(ctx context.Context, secretsRoot, tasklistID string, cl
 			} `json:"items"`
 		}
 		if err := apiGet(ctx, token, apiURL+"?"+query.Encode(), client, &resp); err != nil {
-			return nil, fmt.Errorf("tasks list: %w", err)
+			return nil, privateTaskError("tasks list", err)
 		}
 		for _, item := range resp.Items {
 			if item.Status == "completed" {
@@ -83,16 +98,34 @@ func CreateTask(ctx context.Context, secretsRoot, tasklistID, title, notes strin
 }
 
 func createTaskWithClient(ctx context.Context, secretsRoot, tasklistID, title, notes string, client *http.Client) (string, error) {
-	token, err := bearerTokenWithClient(ctx, secretsRoot, client)
+	return createTaskInList(ctx, secretsRoot, TaskListSelection{ID: tasklistID}, title, notes, client)
+}
+
+// CreateTaskInList creates a task after verifying any named selection.
+func CreateTaskInList(ctx context.Context, secretsRoot string, list TaskListSelection, title, notes string) (string, error) {
+	return createTaskInList(ctx, secretsRoot, list, title, notes, TimeoutClient)
+}
+
+func createTaskInList(ctx context.Context, secretsRoot string, list TaskListSelection, title, notes string, client *http.Client) (string, error) {
+	if list.Name != "" {
+		client = taskListClient(client)
+	}
+	token, err := taskRequestToken(ctx, secretsRoot, client)
 	if err != nil {
-		return "", fmt.Errorf("tasks auth: %w", err)
+		return "", err
 	}
-
-	if tasklistID == "" {
-		tasklistID = "@default" //nolint:goconst // Google API default task list identifier
+	tasklistID, err := list.resolve(ctx, token, client)
+	if err != nil {
+		return "", err
 	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("before task creation: %w", err)
+	}
+	return postTask(ctx, token, tasklistID, title, notes, client)
+}
 
-	apiURL := fmt.Sprintf("%s/lists/%s/tasks", tasksBaseURL, tasklistID)
+func postTask(ctx context.Context, token, tasklistID, title, notes string, client *http.Client) (string, error) {
+	apiURL := fmt.Sprintf("%s/lists/%s/tasks", tasksBaseURL, url.PathEscape(tasklistID))
 	body := map[string]string{"title": title}
 	if notes != "" {
 		body["notes"] = notes
@@ -102,7 +135,7 @@ func createTaskWithClient(ctx context.Context, secretsRoot, tasklistID, title, n
 		ID string `json:"id"`
 	}
 	if err := apiPost(ctx, token, apiURL, body, client, &created); err != nil {
-		return "", fmt.Errorf("tasks create: %w", err)
+		return "", privateTaskError("tasks create", err)
 	}
 	return created.ID, nil
 }

@@ -140,30 +140,42 @@ func SetupHooks(cfg *config.Config, runner *AgentRunner, mgr *agent.SessionManag
 	hitl.ConfigureChannelApproval(cfg.HumanInTheLoop(), func(name string) bool {
 		return runner.SideEffectingTools[name]
 	})
-	policyHook := agent.NewPolicyHook(policy, hitl)
+	var approvalHooks agent.Hooks
+	approvalHooks.RegisterPreTool(agent.NewPolicyHook(policy, hitl).PreToolHook)
+	approvalHooks.RegisterPreTool(hitl.PreToolHook)
 	hooks.RegisterPreTool(func(ctx context.Context, session, name string, args map[string]any) (string, error) {
-		if name != rescheduleCalendarToolName {
-			return policyHook.PreToolHook(ctx, session, name, args)
+		if name == rescheduleCalendarToolName {
+			return authorizeCalendarReschedule(ctx, session, args, runner, cfg, policy, hitl)
 		}
-		// This operation owns one approval after fetching the actual event. Generic
-		// policy/channel HITL would approve model arguments before that fetch.
-		if policy.Evaluate(ctx, agent.PolicyContext{ToolName: name, SessionKey: session, Args: args}) == agent.PolicyDeny {
-			return "", fmt.Errorf("%w: calendar rescheduling is not permitted", agent.ErrToolDenied)
+		if tool, ok := runner.ToolsByName[name].(*CreateTaskTool); ok {
+			preparedArgs, err := prepareTaskCreationArgs(ctx, session, args, tool, policy)
+			if err != nil {
+				return "", err
+			}
+			args = preparedArgs
 		}
-		if !cfg.HumanInTheLoop() || !bot.IsTelegramSession(session) || bot.IsCronSession(session) {
-			return "", fmt.Errorf("%w: calendar rescheduling requires enabled interactive Telegram approval", agent.ErrToolDenied)
-		}
-		tool, ok := runner.ToolsByName[name].(*rescheduleCalendarTool)
-		if !ok {
-			return "", fmt.Errorf("%w: calendar rescheduling approval tool unavailable", agent.ErrToolDenied)
-		}
-		return tool.executeApproved(ctx, session, args, hitl)
+		return approvalHooks.RunPreTool(ctx, session, name, args)
 	})
-	hooks.RegisterPreTool(hitl.PreToolHook)
 
 	mgr.SetHooks(hooks)
 	runner.SetHooks(hooks)
 	return hooks, hitl, nil
+}
+
+func authorizeCalendarReschedule(ctx context.Context, session string, args map[string]any, runner *AgentRunner, cfg *config.Config, policy agent.Policy, hitl *agent.HITLManager) (string, error) {
+	// This operation owns one approval after fetching the actual event. Generic
+	// policy/channel HITL would approve model arguments before that fetch.
+	if policy.Evaluate(ctx, agent.PolicyContext{ToolName: rescheduleCalendarToolName, SessionKey: session, Args: args}) == agent.PolicyDeny {
+		return "", fmt.Errorf("%w: calendar rescheduling is not permitted", agent.ErrToolDenied)
+	}
+	if !cfg.HumanInTheLoop() || !bot.IsTelegramSession(session) || bot.IsCronSession(session) {
+		return "", fmt.Errorf("%w: calendar rescheduling requires enabled interactive Telegram approval", agent.ErrToolDenied)
+	}
+	tool, ok := runner.ToolsByName[rescheduleCalendarToolName].(*rescheduleCalendarTool)
+	if !ok {
+		return "", fmt.Errorf("%w: calendar rescheduling approval tool unavailable", agent.ErrToolDenied)
+	}
+	return tool.executeApproved(ctx, session, args, hitl)
 }
 
 // SetupConsolidator initializes the memory consolidation engine if a memory store is available.

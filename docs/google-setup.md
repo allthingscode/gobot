@@ -95,6 +95,34 @@ The scopes you list here must also be added to your OAuth Consent Screen in the 
 
 ## Troubleshooting & FAQ
 
+### Using named Google Tasks lists
+
+Ask Gobot to list your Google Tasks lists to see their names and IDs. You can
+then ask it to list open tasks or create a task in a list by its exact,
+case-sensitive name. If multiple lists share the same name, Gobot shows the
+matching IDs. Reply with `Select Google Tasks list ID: <id>` as a standalone
+message in the same conversation, replacing `<id>` with the ID you choose.
+
+Task creation follows your tool policy and human-in-the-loop settings. When
+approval is requested, it shows the destination's current title and ID, including
+requests that use a direct ID or Google's default. If several lists share the
+same title, Gobot can pick a different list with that title. The approval shows
+how many lists share it, so check the ID against your intended list before
+approving. Gobot verifies the title and ID again before creating any task and
+includes the list name in the confirmation. If the pair has changed, discover
+the lists again and submit a new request. Open-task reads still accept a direct ID
+or use Google's default list when you omit the list.
+
+With custom OAuth grants, list discovery and reading tasks accept either
+`https://www.googleapis.com/auth/tasks.readonly` or
+`https://www.googleapis.com/auth/tasks`. Task creation requires the full
+`https://www.googleapis.com/auth/tasks` scope, which Gobot requests by default.
+If the grant needs to change, the account owner updates the configured scopes
+and runs `gobot reauth` as described above. The owner also performs any live
+account smoke test. See the Google API references for
+[list discovery](https://developers.google.com/workspace/tasks/reference/rest/v1/tasklists/list)
+and [task creation](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks/insert).
+
 ### Rescheduling an existing event
 
 Use `lookup_primary_calendar_events` to find identity-bearing matches, then
