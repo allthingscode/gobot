@@ -92,6 +92,12 @@ func (w *Worker) deliver(ctx context.Context, r Reminder) (state State, failure 
 }
 
 func (w *Worker) deliveryFailure(r Reminder, err error) (state State, failure string) {
+	if r.SeriesID != "" {
+		if w.Transient != nil && w.Transient(err) {
+			return Uncertain, "uncertain_delivery"
+		}
+		return Failed, "delivery_failed"
+	}
 	if r.Attempts >= 3 {
 		return Failed, "attempts_exhausted"
 	}

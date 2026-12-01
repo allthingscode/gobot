@@ -20,6 +20,8 @@ const (
 	Delivered   State = "delivered"
 	Cancelled   State = "cancelled"
 	Failed      State = "failed"
+	Skipped     State = "skipped"
+	Uncertain   State = "uncertain"
 )
 
 // ErrNotFound hides both unknown IDs and reminders belonging to other owners.
@@ -50,6 +52,7 @@ type Reminder struct {
 	Attempts    int       `json:"attempts"`
 	NextAttempt time.Time `json:"next_attempt"`
 	Failure     string    `json:"failure,omitempty"`
+	SeriesID    string    `json:"-"`
 }
 
 // ParseTime accepts only a resolved RFC3339 instant; local times need clarification.
