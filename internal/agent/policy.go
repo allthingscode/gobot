@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/allthingscode/gobot/internal/bot"
 	"gopkg.in/yaml.v3"
 )
 
@@ -240,7 +241,7 @@ func (h *PolicyHook) PreToolHook(ctx context.Context, sessionKey, toolName strin
 				return "", err
 			}
 			if !approved {
-				return "", fmt.Errorf("%w: approval not granted", ErrToolDenied)
+				return "", &bot.RejectedActionError{Action: toolName, Cause: ErrToolDenied}
 			}
 			return "", nil
 		}

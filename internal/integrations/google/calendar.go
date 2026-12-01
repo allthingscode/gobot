@@ -213,7 +213,7 @@ func patchPrimaryEvent(ctx context.Context, token, apiURL, etag, start, end stri
 	// Do not decode a response after a successful mutation: failure to read it
 	// cannot establish that the write failed. No retries, even on transport errors.
 	if resp.StatusCode == http.StatusPreconditionFailed {
-		return fmt.Errorf("calendar event changed (412); fetch again and obtain fresh approval")
+		return fmt.Errorf("calendar patch: %w", ErrCalendarConflict)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -221,6 +221,9 @@ func patchPrimaryEvent(ctx context.Context, token, apiURL, etag, start, end stri
 	}
 	return nil
 }
+
+// ErrCalendarConflict identifies a rejected conditional calendar update.
+var ErrCalendarConflict = errors.New("calendar event changed (412); fetch again and obtain fresh approval")
 
 // errCalendarRepeatedPageToken marks a continuation token the API already returned, which would loop forever.
 var errCalendarRepeatedPageToken = errors.New("repeated pagination token prevents progress")

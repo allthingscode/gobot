@@ -211,6 +211,10 @@ func TestHITLManager_PreToolHook_Reject(t *testing.T) {
 	if !errors.Is(err, ErrToolDenied) {
 		t.Errorf("expected ErrToolDenied, got %v", err)
 	}
+	var rejection *bot.RejectedActionError
+	if !errors.As(err, &rejection) || rejection.Action != "high_risk" {
+		t.Errorf("expected explicit rejection for high_risk, got %v", err)
+	}
 	if got != "" {
 		t.Errorf("got %q, want empty string (rejected)", got)
 	}

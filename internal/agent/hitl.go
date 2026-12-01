@@ -79,7 +79,7 @@ func (m *HITLManager) PreToolHook(ctx context.Context, sessionKey, toolName stri
 		return "", err
 	}
 	if !approved {
-		return "", fmt.Errorf("%w: permission denied by user", ErrToolDenied)
+		return "", &bot.RejectedActionError{Action: toolName, Cause: ErrToolDenied}
 	}
 	return "", nil
 }
