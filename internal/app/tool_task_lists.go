@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/allthingscode/gobot/internal/agent"
-	"github.com/allthingscode/gobot/internal/bot"
 	"github.com/allthingscode/gobot/internal/integrations/google"
 	"github.com/allthingscode/gobot/internal/observability"
 	"github.com/allthingscode/gobot/internal/provider"
@@ -111,66 +110,60 @@ type taskCreation struct {
 	list      google.TaskListSelection
 }
 
-func (t *CreateTaskTool) authorizeCreation(ctx context.Context, session string, args map[string]any, policy agent.Policy, hitl *agent.HITLManager) error {
-	if policy.Evaluate(ctx, agent.PolicyContext{ToolName: t.Name(), SessionKey: session, Args: args}) == agent.PolicyDeny {
-		return fmt.Errorf("%w: task creation is not permitted", agent.ErrToolDenied)
+func prepareTaskCreationArgs(ctx context.Context, session string, args map[string]any, tool *CreateTaskTool, policy agent.Policy) (map[string]any, error) {
+	// Leave denials to the policy hook without contacting Google.
+	if policy.Evaluate(ctx, agent.PolicyContext{ToolName: tool.Name(), SessionKey: session, Args: args}) == agent.PolicyDeny {
+		return args, nil
 	}
-	if !bot.IsTelegramSession(session) {
-		return fmt.Errorf("%w: task creation requires interactive Telegram approval", agent.ErrToolDenied)
-	}
-	return t.approveCreation(ctx, session, args, hitl)
-}
-
-func (t *CreateTaskTool) approveCreation(ctx context.Context, session string, args map[string]any, hitl *agent.HITLManager) error {
 	creation, _ := ctx.Value(taskCreationKey{}).(*taskCreation)
 	if creation == nil {
-		return fmt.Errorf("%w: task creation requires a tool dispatch", agent.ErrToolDenied)
+		creation = &taskCreation{}
 	}
+	matches, err := tool.prepareCreation(ctx, session, args, creation)
+	if err != nil {
+		return nil, err
+	}
+	return creation.approvalArgs(matches), nil
+}
+
+func (t *CreateTaskTool) prepareCreation(ctx context.Context, session string, args map[string]any, creation *taskCreation) (int, error) {
 	title, _ := args["title"].(string)
 	if strings.TrimSpace(title) == "" {
-		return fmt.Errorf("create_task: title is required")
+		return 0, fmt.Errorf("create_task: title is required")
 	}
 	list, err := parseTaskListSelection(ctx, session, creation.userID, args)
 	if err != nil {
-		return fmt.Errorf("create_task: %w", err)
+		return 0, fmt.Errorf("create_task: %w", err)
 	}
 	destination, matches, err := google.ResolveTaskListForCreate(ctx, t.secretsRoot, list)
 	if err != nil {
-		return fmt.Errorf("create_task: %w", err)
-	}
-	notes, _ := args["notes"].(string)
-	approvalArgs := taskCreationApprovalArgs(creation.requestID, title, notes, destination, matches)
-	approved, err := hitl.RequestApproval(ctx, session, t.Name(), approvalArgs)
-	if err != nil {
-		return fmt.Errorf("create_task: %w", err)
-	}
-	if !approved {
-		return fmt.Errorf("%w: task creation approval not granted", agent.ErrToolDenied)
+		return 0, fmt.Errorf("create_task: %w", err)
 	}
 
-	// For a direct ID with a shared title, this approval is the user's choice.
-	// Named requests already had to supply a user choice to reach approval.
+	// Direct IDs still select a particular list when the title is shared.
+	// Named requests must carry a trusted selection to use a duplicate title.
 	creation.list = google.TaskListSelection{
 		ID: destination.ID, Name: destination.Title, Explicit: list.Explicit || (list.Name == "" && matches > 1),
 	}
-	creation.title, creation.notes = title, notes
-	return nil
+	creation.title = title
+	creation.notes, _ = args["notes"].(string)
+	return matches, nil
 }
 
-func taskCreationApprovalArgs(requestID, title, notes string, list google.TaskList, matches int) map[string]any {
+func (c *taskCreation) approvalArgs(matches int) map[string]any {
 	// The approval store keys decisions by arguments. A new logical call must
 	// receive its own approval even when its destination and task are identical.
 	args := map[string]any{
-		"request_id":    requestID,
-		"title":         title,
-		taskListIDArg:   list.ID,
-		taskListNameArg: list.Title,
+		"request_id":    c.requestID,
+		"title":         c.title,
+		taskListIDArg:   c.list.ID,
+		taskListNameArg: c.list.Name,
 	}
-	if notes != "" {
-		args["notes"] = notes
+	if c.notes != "" {
+		args["notes"] = c.notes
 	}
 	if matches > 1 {
-		args["destination_warning"] = fmt.Sprintf("one of %d lists named '%s'", matches, list.Title)
+		args["destination_warning"] = fmt.Sprintf("one of %d lists named '%s'", matches, c.list.Name)
 	}
 	return args
 }

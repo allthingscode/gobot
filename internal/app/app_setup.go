@@ -140,21 +140,21 @@ func SetupHooks(cfg *config.Config, runner *AgentRunner, mgr *agent.SessionManag
 	hitl.ConfigureChannelApproval(cfg.HumanInTheLoop(), func(name string) bool {
 		return runner.SideEffectingTools[name]
 	})
-	policyHook := agent.NewPolicyHook(policy, hitl)
+	var approvalHooks agent.Hooks
+	approvalHooks.RegisterPreTool(agent.NewPolicyHook(policy, hitl).PreToolHook)
+	approvalHooks.RegisterPreTool(hitl.PreToolHook)
 	hooks.RegisterPreTool(func(ctx context.Context, session, name string, args map[string]any) (string, error) {
+		if name == rescheduleCalendarToolName {
+			return authorizeCalendarReschedule(ctx, session, args, runner, cfg, policy, hitl)
+		}
 		if tool, ok := runner.ToolsByName[name].(*CreateTaskTool); ok {
-			return "", tool.authorizeCreation(ctx, session, args, policy, hitl)
+			preparedArgs, err := prepareTaskCreationArgs(ctx, session, args, tool, policy)
+			if err != nil {
+				return "", err
+			}
+			args = preparedArgs
 		}
-		if name != rescheduleCalendarToolName {
-			return policyHook.PreToolHook(ctx, session, name, args)
-		}
-		return authorizeCalendarReschedule(ctx, session, args, runner, cfg, policy, hitl)
-	})
-	hooks.RegisterPreTool(func(ctx context.Context, session, name string, args map[string]any) (string, error) {
-		if _, ok := runner.ToolsByName[name].(*CreateTaskTool); ok {
-			return "", nil // The native create already received its destination-bound approval.
-		}
-		return hitl.PreToolHook(ctx, session, name, args)
+		return approvalHooks.RunPreTool(ctx, session, name, args)
 	})
 
 	mgr.SetHooks(hooks)

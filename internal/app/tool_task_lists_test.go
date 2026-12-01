@@ -34,14 +34,16 @@ const (
 )
 
 type taskListFixture struct {
-	body        string
-	status      int
-	path        string
-	defaultList string
-	lookups     atomic.Int32
-	aliases     atomic.Int32
-	reads       atomic.Int32
-	writes      atomic.Int32
+	body          string
+	status        int
+	path          string
+	defaultList   string
+	nextDirectory string
+	nextStatus    int
+	lookups       atomic.Int32
+	aliases       atomic.Int32
+	reads         atomic.Int32
+	writes        atomic.Int32
 }
 
 func (f *taskListFixture) install(t *testing.T) string {
@@ -68,12 +70,7 @@ func (f *taskListFixture) respond(t *testing.T, r *http.Request) *http.Response 
 		t.Error("missing bearer token")
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/tasks/v1/users/@me/lists" {
-		f.lookups.Add(1)
-		status := f.status
-		if status == 0 {
-			status = http.StatusOK
-		}
-		return taskFixtureResponse(status, f.body)
+		return f.directoryResponse()
 	}
 	if r.URL.Path == "/tasks/v1/users/@me/lists/@default" {
 		f.aliases.Add(1)
@@ -83,6 +80,9 @@ func (f *taskListFixture) respond(t *testing.T, r *http.Request) *http.Response 
 		t.Errorf("request URL = %s, want path %s", r.URL, f.path)
 	}
 	if r.Method == http.MethodPost {
+		if f.lookups.Load() != 2 {
+			t.Error("task creation must check the directory twice before POST")
+		}
 		f.writes.Add(1)
 		assertTaskCreateRequest(t, r)
 		return taskFixtureResponse(http.StatusOK, `{"id":"new-task"}`)
@@ -92,6 +92,23 @@ func (f *taskListFixture) respond(t *testing.T, r *http.Request) *http.Response 
 		t.Errorf("unexpected list request %s %s", r.Method, r.URL)
 	}
 	return taskFixtureResponse(http.StatusOK, `{"items":[{"title":"Open task","status":"needsAction"},{"title":"Finished task","status":"completed"}]}`)
+}
+
+func (f *taskListFixture) directoryResponse() *http.Response {
+	lookup := f.lookups.Add(1)
+	status, body := f.status, f.body
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if lookup > 1 {
+		if f.nextStatus != 0 {
+			status = f.nextStatus
+		}
+		if f.nextDirectory != "" {
+			body = f.nextDirectory
+		}
+	}
+	return taskFixtureResponse(status, body)
 }
 
 func assertTaskCreateRequest(t *testing.T, r *http.Request) {
@@ -235,7 +252,9 @@ func TestTaskListChoiceThroughDispatch(t *testing.T) {
 type taskApprovalCase struct {
 	name, action, directory, afterApproval, policy, userReply string
 	listName, listID, defaultList, warning, errorText         string
-	status                                                    int
+	nextDirectory, toolErrorText                              string
+	channelHITL, highRisk                                     bool
+	status, nextStatus                                        int
 	lookups, aliases, writes                                  int32
 	wantErr                                                   error
 	session                                                   string
@@ -249,7 +268,9 @@ func TestTaskCreationAfterDestinationApproval(t *testing.T) {
 		{name: "canceled", action: calendarCancelAction, lookups: 1, wantErr: context.Canceled},
 		{name: "approval deadline", action: hitlDeadlineAction, lookups: 1, wantErr: context.DeadlineExceeded},
 		{name: "policy denied", policy: "deny", wantErr: agent.ErrToolDenied},
-		{name: "scheduled write cannot auto-approve", session: "cron:briefing", wantErr: agent.ErrToolDenied},
+		{name: "cron create with channel HITL enabled", session: "cron:briefing", channelHITL: true, lookups: 2, writes: 1},
+		{name: "cron create with policy HITL", session: "cron:briefing", policy: "require_hitl", lookups: 2, writes: 1},
+		{name: "non-Telegram create with channel HITL enabled", session: "slack:123", channelHITL: true, lookups: 2, writes: 1},
 		{name: "named duplicate needs selection", listName: "Work", directory: taskFixtureDup, lookups: 1, errorText: "explicit user selection"},
 		{name: "named duplicate with user selection", listName: "Work", directory: taskFixtureDup, userReply: taskListChoicePrefix + " " + taskFixtureID, action: "approve", warning: "one of 2 lists named 'Work'", lookups: 2, writes: 1},
 		{name: "user selection cannot fall back to ID only", userReply: taskListChoicePrefix + " " + taskFixtureID, errorText: "exact ID selected"},
@@ -257,12 +278,16 @@ func TestTaskCreationAfterDestinationApproval(t *testing.T) {
 		{name: "named mismatch", listName: "Work", directory: taskFixtureRenamed, lookups: 1, errorText: "no longer match"},
 		{name: "approved ID only", action: "approve", lookups: 2, writes: 1},
 		{name: "ID only duplicate discloses ambiguity", action: "approve", directory: taskFixtureDup, warning: "one of 2 lists named 'Work'", lookups: 2, writes: 1},
+		{name: "ID only duplicate with HITL disabled", directory: taskFixtureDup, lookups: 2, writes: 1},
 		{name: "ID only renamed after approval request", action: "approve", afterApproval: taskFixtureRenamed, lookups: 2},
 		{name: "ID only inaccessible after approval request", action: "approve", afterApproval: `{"kind":"tasks#taskLists"}`, lookups: 2},
 		{name: "ID only failed lookup", status: http.StatusForbidden, lookups: 1, errorText: "HTTP 403"},
 		{name: "ID only incomplete lookup", directory: `{"kind":"tasks#taskLists","nextPageToken":"again"}`, lookups: 2, errorText: "directory incomplete"},
 		{name: "ID only missing list", listID: "missing", lookups: 1, errorText: "no longer match"},
 		{name: "ID only invalid ID", listID: "..", errorText: "usable string ID"},
+		{name: "rename between checks without approval", nextDirectory: taskFixtureRenamed, lookups: 2, toolErrorText: "no longer match"},
+		{name: "failed recheck without approval", nextStatus: http.StatusForbidden, lookups: 2, toolErrorText: "HTTP 403"},
+		{name: "incomplete recheck without approval", nextDirectory: `{"kind":"tasks#taskLists","nextPageToken":"again"}`, lookups: 3, toolErrorText: "directory incomplete"},
 		{name: "default when omitted", action: "approve", defaultList: taskFixtureDefault, lookups: 2, aliases: 1, writes: 1},
 		{name: "explicit default alias", action: "approve", listID: google.DefaultTaskListID, defaultList: taskFixtureDefault, lookups: 2, aliases: 1, writes: 1},
 		{name: "default disagrees with directory", defaultList: `{"kind":"tasks#taskList","id":"chosen/a?b%","title":"Renamed"}`, lookups: 1, aliases: 1, errorText: "does not match the accessible directory"},
@@ -271,11 +296,33 @@ func TestTaskCreationAfterDestinationApproval(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // The fixture installs a package-level HTTP client.
+func TestTaskCreationApprovalFollowsSettings(t *testing.T) {
+	for _, tc := range []taskApprovalCase{
+		{name: "Telegram HITL enabled", action: "approve", lookups: 2, writes: 1},
+		{name: "policy requires HITL with channel setting disabled", policy: "require_hitl", action: "approve", lookups: 2, writes: 1},
+		{name: "high-risk tool with channel setting disabled", highRisk: true, action: "approve", lookups: 2, writes: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("configured approval shows title and ID", func(t *testing.T) { runTaskApprovalCase(t, tc) })
+			t.Run("HITL disabled", func(t *testing.T) {
+				runTaskApprovalCase(t, taskApprovalCase{policy: "allow", lookups: 2, writes: 1})
+			})
+		})
+	}
+}
+
 func runTaskApprovalCase(t *testing.T, tc taskApprovalCase) {
 	t.Helper()
-	fixture := &taskListFixture{body: tc.directory, status: tc.status, path: taskFixturePath, defaultList: tc.defaultList}
+	fixture := &taskListFixture{
+		body: tc.directory, status: tc.status, path: taskFixturePath, defaultList: tc.defaultList,
+		nextDirectory: tc.nextDirectory, nextStatus: tc.nextStatus,
+	}
 	if fixture.body == "" {
 		fixture.body = taskFixtureUnique
+	}
+	if tc.action != "" && tc.policy == "" && !tc.highRisk {
+		tc.channelHITL = true
 	}
 	root := fixture.install(t)
 	result, err := executeTaskCreationThroughApproval(t, root, tc, func() {
@@ -285,6 +332,9 @@ func runTaskApprovalCase(t *testing.T, tc taskApprovalCase) {
 		}
 	})
 	assertTaskCreationResult(t, tc, result, err)
+	if tc.toolErrorText != "" && !strings.Contains(result, tc.toolErrorText) {
+		t.Errorf("tool result = %q, want %q", result, tc.toolErrorText)
+	}
 	assertTaskRequests(t, fixture, tc.lookups, 0, tc.writes)
 	if got := fixture.aliases.Load(); got != tc.aliases {
 		t.Errorf("default alias lookups = %d, want %d", got, tc.aliases)
@@ -326,7 +376,10 @@ func taskCreationModelArgs(tc taskApprovalCase) map[string]any {
 
 func executeTaskCreationThroughApproval(t *testing.T, root string, tc taskApprovalCase, beforeApproval func()) (string, error) {
 	t.Helper()
-	runner, _, _, _ := newHITLLoop(t, hitlLoopCase{tool: createTaskToolName, policy: tc.policy})
+	runner, _, _, _ := newHITLLoop(t, hitlLoopCase{
+		tool: createTaskToolName, policy: tc.policy, highRisk: tc.highRisk,
+		enabled: tc.channelHITL,
+	})
 	api := &calendarApprovalAPI{requests: make(chan calendarApprovalRequest, 1)}
 	_, hitl, err := SetupHooks(runner.Cfg, runner, &agent.SessionManager{}, api, nil)
 	if err != nil {
@@ -354,7 +407,7 @@ func executeTaskCreationThroughApproval(t *testing.T, root string, tc taskApprov
 		result, err := dispatch()
 		select {
 		case <-api.requests:
-			t.Error("refused request prompted for approval")
+			t.Error("unexpected approval request")
 		default:
 		}
 		return result, err
@@ -397,13 +450,12 @@ func assertTaskCreationApproval(t *testing.T, text, warning string) {
 	}
 }
 
-func TestTaskCreationRequiresApprovedDispatch(t *testing.T) {
-	t.Parallel()
-	tool := newCreateTaskTool(t.TempDir(), nil)
-	_, err := tool.Execute(context.Background(), taskFixtureSession, "123", map[string]any{
-		"title": taskFixtureTitle, taskListIDArg: taskFixtureID, taskListNameArg: "Work", "approved": true,
-	})
-	if !errors.Is(err, agent.ErrToolDenied) {
-		t.Fatalf("direct create without approval returned %v", err)
-	}
+//nolint:paralleltest // The fixture installs a package-level HTTP client.
+func TestTaskCreationWithoutDispatchHooks(t *testing.T) {
+	tc := taskApprovalCase{writes: 1}
+	fixture := &taskListFixture{body: taskFixtureUnique, path: taskFixturePath}
+	tool := newCreateTaskTool(fixture.install(t), nil)
+	result, err := tool.Execute(context.Background(), taskFixtureSession, "123", taskCreationModelArgs(tc))
+	assertTaskCreationResult(t, tc, result, err)
+	assertTaskRequests(t, fixture, 2, 0, 1)
 }

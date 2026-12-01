@@ -309,15 +309,13 @@ func (t *CreateTaskTool) Declaration() provider.ToolDeclaration {
 	}
 }
 
-func (t *CreateTaskTool) Execute(ctx context.Context, _, _ string, args map[string]any) (string, error) {
-	title, _ := args["title"].(string)
-	if strings.TrimSpace(title) == "" {
-		return "", fmt.Errorf("create_task: title is required")
-	}
-
+func (t *CreateTaskTool) Execute(ctx context.Context, session, userID string, args map[string]any) (string, error) {
 	creation, _ := ctx.Value(taskCreationKey{}).(*taskCreation)
 	if creation == nil || creation.list.Name == "" {
-		return "", fmt.Errorf("create_task: %w: task creation requires destination approval", agent.ErrToolDenied)
+		creation = &taskCreation{userID: userID}
+		if _, err := t.prepareCreation(ctx, session, args, creation); err != nil {
+			return "", err
+		}
 	}
 	id, err := traceGoogleTask(ctx, t.tracer, "CreateTask", func(ctx context.Context) (string, error) {
 		return google.CreateTaskInList(ctx, t.secretsRoot, creation.list, creation.title, creation.notes)
