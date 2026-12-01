@@ -221,6 +221,7 @@ func appendCalendarTaskTools(secretsRoot string, tools []Tool, tracer *observabi
 		newListCalendarTool(secretsRoot, tracer),
 		newCreateCalendarEventTool(secretsRoot, tracer),
 		&lookupPrimaryCalendarTool{secretsRoot: secretsRoot, find: google.FindPrimaryCalendarEvents},
+		&findPrimaryOpenTimeTool{secretsRoot: secretsRoot, find: google.FindPrimaryOpenTime},
 		&rescheduleCalendarTool{secretsRoot: secretsRoot, reschedule: google.ReschedulePrimaryEvent},
 		&listTaskListsTool{secretsRoot: secretsRoot, tracer: tracer},
 		newListTasksTool(secretsRoot, tracer),
