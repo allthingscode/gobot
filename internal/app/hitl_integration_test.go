@@ -3,8 +3,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,12 +21,16 @@ import (
 	agentctx "github.com/allthingscode/gobot/internal/context"
 	"github.com/allthingscode/gobot/internal/integrations/google"
 	"github.com/allthingscode/gobot/internal/provider"
+	"github.com/allthingscode/gobot/internal/resilience"
+	telego "github.com/mymmrac/telego"
+	"github.com/mymmrac/telego/telegoapi"
 )
 
 const (
-	calendarCancelAction = "cancel"
-	calendarRejectAction = "reject"
-	forgedCalendarValue  = "forged"
+	calendarCancelAction  = "cancel"
+	calendarRejectAction  = "reject"
+	forgedCalendarValue   = "forged"
+	calendarProposedStart = "2026-11-02T10:00:00-06:00"
 )
 
 type calendarApprovalRequest struct {
@@ -38,6 +45,18 @@ type calendarApprovalAPI struct {
 
 func (a *calendarApprovalAPI) Send(context.Context, bot.OutboundMessage) error { return nil }
 func (a *calendarApprovalAPI) SendWithButtons(ctx context.Context, message bot.OutboundMessage, buttons [][]bot.Button) error {
+	capture := &approvalCapture{messages: make(chan telego.SendMessageParams, 1)}
+	client, err := telego.NewBot("123456789:abcdefghijklmnopqrstuvwxyzABCDEFGHI", telego.WithDiscardLogger(), telego.WithAPICaller(capture))
+	if err != nil {
+		return fmt.Errorf("create test client: %w", err)
+	}
+	breaker := resilience.New("approval-integration", 1, time.Minute, time.Hour)
+	defer breaker.Stop()
+	api := &TgAPI{client: client, breaker: breaker}
+	if err := api.SendWithButtons(ctx, message, buttons); err != nil {
+		return fmt.Errorf("approval display: %w", err)
+	}
+	message.Text = (<-capture.messages).Text
 	select {
 	case a.requests <- calendarApprovalRequest{message, buttons}:
 		return nil
@@ -64,7 +83,7 @@ func (c *calendarDeadlineContext) Err() error {
 
 func calendarRescheduleArgs() map[string]any {
 	return map[string]any{"calendar_id": "primary", "event_id": "second-match",
-		"start_time": "2026-11-02T10:00:00-06:00", "end_time": "2026-11-02T11:00:00-06:00",
+		"start_time": calendarProposedStart, "end_time": "2026-11-02T11:00:00-06:00",
 		"approved": true, "etag": forgedCalendarValue, "original_title": forgedCalendarValue}
 }
 
@@ -72,6 +91,99 @@ func fetchedCalendarEvent(id string) google.PrimaryCalendarEvent {
 	return google.PrimaryCalendarEvent{CalendarID: "primary", ID: id, ETag: `"fetched-v1"`, Summary: "Ambiguous planning title",
 		Start: google.PrimaryEventTime{DateTime: "2026-11-01T10:00:00-06:00"},
 		End:   google.PrimaryEventTime{DateTime: "2026-11-01T11:00:00-06:00"}}
+}
+
+func checkCalendarDisplayedPatch(t *testing.T, action string) {
+	t.Helper()
+	root := t.TempDir()
+	token, err := json.Marshal(map[string]any{"token": "offline", "expiry": time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(google.GoogleTokenPath(root), token, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	event := fetchedCalendarEvent("second-match")
+	event.Status = "confirmed"
+	event.Summary = "Planning 世界\n`title`"
+	event.Location = "Room 世界\n`place`"
+	if action == approvalDisplayFailure {
+		event.Summary += "\x1b"
+	}
+	var displayed map[string]string
+	patches := setupCalendarPatchFixture(t, event, func() map[string]string { return displayed })
+	runner, _, _, _ := newHITLLoop(t, hitlLoopCase{tool: rescheduleCalendarToolName, enabled: true})
+	api := &calendarApprovalAPI{requests: make(chan calendarApprovalRequest, 1)}
+	_, hitl, err := SetupHooks(runner.Cfg, runner, &agent.SessionManager{}, api, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.SetTools([]Tool{&rescheduleCalendarTool{secretsRoot: root, reschedule: google.ReschedulePrimaryEvent}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := runner.executeSingleToolCall(ctx, "telegram:123", "", rescheduleCalendarToolName, calendarRescheduleArgs(), 0, 0)
+		done <- err
+	}()
+	if action != approvalDisplayFailure {
+		request := awaitCalendarApproval(t, api, done)
+		displayed = assertDisplayedCalendarSnapshot(t, request.message.Text, event)
+		if patches.Load() != 0 {
+			t.Fatal("PATCH before approval")
+		}
+		finishCalendarApproval(t, hitl, ctx, request, action, cancel)
+	}
+	err = <-done
+	if (err == nil) != (action == reminderApproveAction) || (patches.Load() == 1) != (action == reminderApproveAction) {
+		t.Fatalf("action=%s err=%v patches=%d", action, err, patches.Load())
+	}
+}
+
+func setupCalendarPatchFixture(t *testing.T, event google.PrimaryCalendarEvent, displayed func() map[string]string) *atomic.Int32 {
+	t.Helper()
+	patches := &atomic.Int32{}
+	old := google.TimeoutClient
+	google.TimeoutClient = &http.Client{Transport: calendarFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPatch {
+			patches.Add(1)
+			assertDisplayedCalendarPatch(t, r, displayed())
+			return taskFixtureResponse(http.StatusOK, `{}`), nil
+		}
+		body, err := json.Marshal(event)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body))), Header: make(http.Header)}, nil
+	})}
+	t.Cleanup(func() { google.TimeoutClient = old })
+	return patches
+}
+
+func assertDisplayedCalendarPatch(t *testing.T, r *http.Request, values map[string]string) {
+	t.Helper()
+	if r.URL.EscapedPath() != "/calendar/v3/calendars/"+values["calendar_id"]+"/events/"+values["event_id"] || r.Header.Get("If-Match") != values["etag"] || r.URL.Query().Get("sendUpdates") != "all" || values["notifications"] != "All guests will receive update notifications (sendUpdates=all)." {
+		t.Errorf("conditional PATCH differs from approval: %s %v %v", r.URL, r.Header, values)
+	}
+	var body map[string]google.PrimaryEventTime
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 2 || body["start"].DateTime != values["proposed_start"] || body["end"].DateTime != values["proposed_end"] {
+		t.Errorf("PATCH body: %+v, %v", body, err)
+	}
+}
+
+func assertDisplayedCalendarSnapshot(t *testing.T, text string, event google.PrimaryCalendarEvent) map[string]string {
+	t.Helper()
+	tool, values := capturedApproval(t, text)
+	expected := map[string]string{"calendar_id": event.CalendarID, "event_id": event.ID, "etag": event.ETag, "original_title": event.Summary, "original_location": event.Location, "original_start": event.Start.DateTime, "original_end": event.End.DateTime, "proposed_start": calendarProposedStart, "proposed_end": "2026-11-02T11:00:00-06:00", "notifications": "All guests will receive update notifications (sendUpdates=all).", "selection": "Approve explicitly selects ONLY this exact event, even if lookup found multiple matches. Reject if this is not the event you intended."}
+	if tool != rescheduleCalendarToolName || values["operation_id"] == "" || len(values) != len(expected)+1 {
+		t.Fatalf("unexpected approval: %q %v", tool, values)
+	}
+	for key, want := range expected {
+		if values[key] != want {
+			t.Errorf("approval %s = %q, want %q", key, values[key], want)
+		}
+	}
+	return values
 }
 
 type calendarHITLCase struct {
@@ -688,5 +800,259 @@ func TestCalendarConflictPropagatesThroughRunner(t *testing.T) {
 				t.Fatalf("provider error lost: %v", err)
 			}
 		})
+	}
+}
+
+type approvalDecoder struct {
+	t     *testing.T
+	text  string
+	lines []string
+	pos   int
+}
+
+func (d *approvalDecoder) take(want string) {
+	d.t.Helper()
+	if d.pos >= len(d.lines) || d.lines[d.pos] != want {
+		d.t.Fatalf("approval line %d: want %q, got %q", d.pos, want, d.text)
+	}
+	d.pos++
+}
+
+func (d *approvalDecoder) parseString(indent string) string {
+	d.t.Helper()
+	if d.pos >= len(d.lines) {
+		d.t.Fatal("missing string header")
+	}
+	var bytes, count int
+	if n, err := fmt.Sscanf(d.lines[d.pos], indent+"string (%d bytes, %d lines):", &bytes, &count); n != 2 || err != nil || count < 1 {
+		d.t.Fatalf("invalid string header: %q", d.lines[d.pos])
+	}
+	d.pos++
+	values := make([]string, count)
+	for i := range values {
+		if d.pos >= len(d.lines) || !strings.HasPrefix(d.lines[d.pos], indent+"| ") {
+			d.t.Fatalf("invalid string line in %q", d.text)
+		}
+		values[i] = strings.TrimPrefix(d.lines[d.pos], indent+"| ")
+		d.pos++
+	}
+	value := strings.Join(values, "\n")
+	if len(value) != bytes {
+		d.t.Fatalf("string length = %d, declared %d", len(value), bytes)
+	}
+	return value
+}
+
+func (d *approvalDecoder) parseValue() string {
+	d.t.Helper()
+	if d.pos >= len(d.lines) {
+		d.t.Fatal("missing value")
+	}
+	switch {
+	case strings.HasPrefix(d.lines[d.pos], "  string ("):
+		return d.parseString("  ")
+	case strings.HasPrefix(d.lines[d.pos], "  number: "):
+		value := strings.TrimPrefix(d.lines[d.pos], "  number: ")
+		d.pos++
+		return value
+	default:
+		d.t.Fatalf("unexpected value: %q", d.lines[d.pos])
+		return ""
+	}
+}
+
+func (d *approvalDecoder) parseArguments() map[string]string {
+	d.t.Helper()
+	var count int
+	if d.pos >= len(d.lines) {
+		d.t.Fatal("missing object")
+	}
+	if n, err := fmt.Sscanf(d.lines[d.pos], "object (%d fields):", &count); n != 1 || err != nil || count < 0 {
+		d.t.Fatalf("invalid object header: %q", d.lines[d.pos])
+	}
+	d.pos++
+	args := make(map[string]string, count)
+	for i := 0; i < count; i++ {
+		d.take("key:")
+		key := d.parseString("  ")
+		d.take("value:")
+		if _, exists := args[key]; exists {
+			d.t.Fatalf("duplicate key %q", key)
+		}
+		args[key] = d.parseValue()
+	}
+	return args
+}
+
+// capturedApproval decodes complete framed scalar values, independently of the renderer.
+func capturedApproval(t *testing.T, text string) (tool string, args map[string]string) {
+	t.Helper()
+	d := approvalDecoder{t: t, text: text, lines: strings.Split(text, "\n")}
+	d.take("Approval required")
+	d.take("Tool:")
+	tool = d.parseString("")
+	d.take("Arguments:")
+	args = d.parseArguments()
+	d.take("")
+	if d.pos != len(d.lines) {
+		t.Fatalf("unexpected trailing approval lines: %q", d.lines[d.pos:])
+	}
+	return tool, args
+}
+
+func TestGenericApprovalText(t *testing.T) {
+	t.Parallel()
+	envelope := func(tool string, args any) string {
+		t.Helper()
+		a, err := json.Marshal(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.MarshalIndent(args, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		protect := func(b []byte) string { return strings.ReplaceAll(string(b), "`", `\u0060`) }
+		return approvalPrefix + protect(a) + approvalMiddle + protect(b) + approvalSuffix
+	}
+	cases := []struct {
+		name, text string
+		want       []string
+		fail       string
+	}{
+		{"nested", envelope("工具`", map[string]any{"k": []any{"first\nApproval required\n```", `first\nsecond`, "", true, 7, nil}}), []string{"| 工具`", "| first\n", "| Approval required\n", "| ```\n", `| first\nsecond`, "string (0 bytes, 1 lines)", "boolean: true", "number: 7", "null"}, ""},
+		{"control", envelope("tool", map[string]any{"x": "a\x1bb"}), nil, "control"},
+		{"bidi", envelope("tool", map[string]any{"x": "a\u202eb"}), nil, "control"},
+		{"oversized", envelope("tool", map[string]any{"x": strings.Repeat("a", 4096)}), nil, "approval message too long: 4268 bytes (maximum 4096)"},
+		{"malformed", approvalPrefix + `"tool"` + approvalMiddle + `{"x":1}` + approvalSuffix, nil, "noncanonical"},
+		{"draft", envelope("save_gmail_reply_draft", map[string]any{}), nil, "draft"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			checkGenericApproval(t, tc.text, tc.name, tc.fail, tc.want)
+		})
+	}
+}
+
+func checkGenericApproval(t *testing.T, input, name, failure string, want []string) {
+	t.Helper()
+	got, err := genericApprovalText(input)
+	if failure != "" {
+		if err == nil {
+			t.Fatal("expected refusal")
+		}
+		if name == "oversized" {
+			if err.Error() != failure {
+				t.Fatalf("error = %q, want %q", err, failure)
+			}
+		} else if !strings.Contains(err.Error(), failure) {
+			t.Fatalf("error: %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range want {
+		if !strings.Contains(got, part) {
+			t.Errorf("missing %q in %q", part, got)
+		}
+	}
+}
+
+func TestApprovalTelegramBoundary(t *testing.T) {
+	t.Parallel()
+	caller := &approvalCapture{messages: make(chan telego.SendMessageParams, 4)}
+	client, err := telego.NewBot("123456789:abcdefghijklmnopqrstuvwxyzABCDEFGHI", telego.WithDiscardLogger(), telego.WithAPICaller(caller))
+	if err != nil {
+		t.Fatal(err)
+	}
+	breaker := resilience.New(t.Name(), 1, time.Minute, time.Hour)
+	t.Cleanup(breaker.Stop)
+	api := &TgAPI{client: client, breaker: breaker}
+	args, err := json.MarshalIndent(map[string]any{"text": "hello\n`世界`"}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := approvalPrefix + `"reminder"` + approvalMiddle + strings.ReplaceAll(string(args), "`", `\u0060`) + approvalSuffix
+	buttons := [][]bot.Button{{{Text: "Approve", Data: "hitl:approve:123"}}}
+	if err := api.SendWithButtons(context.Background(), bot.OutboundMessage{ChatID: 123, Text: message}, buttons); err != nil {
+		t.Fatal(err)
+	}
+	got := <-caller.messages
+	if got.ParseMode != "" || !strings.Contains(got.Text, "| hello\n  | `世界`") {
+		t.Fatalf("approval: %+v", got)
+	}
+	assertInvalidApprovals(t, api, caller, buttons, message)
+	if err := api.SendWithButtons(context.Background(), bot.OutboundMessage{ChatID: 123, Text: "**regular**"}, [][]bot.Button{{{Text: "Go", Data: "other"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-caller.messages; got.ParseMode != telego.ModeHTML || got.Text != "<b>regular</b>" {
+		t.Fatalf("regular message: %+v", got)
+	}
+}
+
+func assertInvalidApprovals(t *testing.T, api *TgAPI, caller *approvalCapture, buttons [][]bot.Button, message string) {
+	t.Helper()
+	for _, invalid := range []string{"bad", approvalPrefix + `"tool"` + approvalMiddle + `{"x":1}` + approvalSuffix, message + "tampered"} {
+		if err := api.SendWithButtons(context.Background(), bot.OutboundMessage{ChatID: 123, Text: invalid}, buttons); err == nil {
+			t.Fatalf("accepted %q", invalid)
+		}
+		select {
+		case <-caller.messages:
+			t.Fatal("sent invalid approval")
+		default:
+		}
+	}
+}
+
+type approvalCapture struct{ messages chan telego.SendMessageParams }
+
+func (c *approvalCapture) Call(_ context.Context, _ string, data *telegoapi.RequestData) (*telegoapi.Response, error) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data.BodyRaw, &raw); err != nil {
+		return nil, fmt.Errorf("decode request: %w", err)
+	}
+	delete(raw, "reply_markup")
+	body, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("encode request: %w", err)
+	}
+	var params telego.SendMessageParams
+	if err := json.Unmarshal(body, &params); err != nil {
+		return nil, fmt.Errorf("decode message: %w", err)
+	}
+	c.messages <- params
+	return &telegoapi.Response{Ok: true, Result: []byte(`{"message_id":1}`)}, nil
+}
+
+func TestOversizedApprovalDoesNotSendOrExecute(t *testing.T) {
+	t.Parallel()
+	caller := &approvalCapture{messages: make(chan telego.SendMessageParams, 1)}
+	client, err := telego.NewBot("123456789:abcdefghijklmnopqrstuvwxyzABCDEFGHI", telego.WithDiscardLogger(), telego.WithAPICaller(caller))
+	if err != nil {
+		t.Fatal(err)
+	}
+	breaker := resilience.New(t.Name(), 1, time.Minute, time.Hour)
+	t.Cleanup(breaker.Stop)
+	runner, _, _, tool := newHITLLoop(t, hitlLoopCase{tool: "custom_write", enabled: true, write: true})
+	_, _, err = SetupHooks(runner.Cfg, runner, &agent.SessionManager{}, &TgAPI{client: client, breaker: breaker}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = runner.executeSingleToolCall(ctx, "telegram:123", "", "custom_write", map[string]any{"x": strings.Repeat("a", 4096)}, 0, 1)
+	if err == nil || !strings.Contains(err.Error(), "approval message too long:") {
+		t.Fatalf("oversized approval error: %v", err)
+	}
+	if tool.calls.Load() != 0 {
+		t.Fatalf("tool executed %d times", tool.calls.Load())
+	}
+	select {
+	case msg := <-caller.messages:
+		t.Fatalf("sent message with buttons on refusal: %+v", msg)
+	default:
 	}
 }

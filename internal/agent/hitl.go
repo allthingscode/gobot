@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/allthingscode/gobot/internal/bot"
 )
@@ -99,6 +101,10 @@ func (m *HITLManager) RequestApproval(ctx context.Context, sessionKey, toolName 
 		return false, fmt.Errorf("HITL: approval requires an available Telegram API")
 	}
 
+	approvalText, err := renderHITLApproval(toolName, args)
+	if err != nil {
+		return false, fmt.Errorf("HITL: render approval: %w", err)
+	}
 	reqID := m.createRequestID(sessionKey, toolName, args)
 
 	ch, err := m.registerWaiter(reqID)
@@ -116,8 +122,6 @@ func (m *HITLManager) RequestApproval(ctx context.Context, sessionKey, toolName 
 	case hitlPending:
 		return m.waitForApproval(ctx, reqID, ch)
 	}
-
-	approvalText := renderHITLApproval(toolName, args)
 
 	m.persistLifecycle(ctx, reqID, sessionKey, toolName, args, hitlSending)
 
@@ -141,13 +145,71 @@ func (m *HITLManager) RequestApproval(ctx context.Context, sessionKey, toolName 
 }
 
 // renderHITLApproval protects dynamic JSON from the adapter's fixed code fences.
-func renderHITLApproval(toolName string, args map[string]any) string {
-	toolJSON, _ := json.Marshal(toolName)
-	argsJSON, _ := json.MarshalIndent(args, "", "  ")
+func renderHITLApproval(toolName string, args map[string]any) (string, error) {
+	toolJSON, err := json.Marshal(toolName)
+	if err != nil {
+		return "", fmt.Errorf("marshal tool: %w", err)
+	}
+	argsJSON, err := json.MarshalIndent(args, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal arguments: %w", err)
+	}
+	if !validApprovalStrings(reflect.ValueOf(toolName), 0) || !validApprovalStrings(reflect.ValueOf(args), 0) {
+		return "", fmt.Errorf("approval contains invalid UTF-8")
+	}
 	protect := func(value []byte) string {
 		return strings.ReplaceAll(string(value), "`", `\u0060`)
 	}
-	return fmt.Sprintf("**Approval Required**\nTool:\n```\n%s\n```\nArgs:\n```\n%s\n```", protect(toolJSON), protect(argsJSON))
+	return fmt.Sprintf("**Approval Required**\nTool:\n```\n%s\n```\nArgs:\n```\n%s\n```", protect(toolJSON), protect(argsJSON)), nil
+}
+
+// json.Marshal replaces invalid UTF-8; refuse it before the replacement reaches the display.
+func validApprovalStrings(v reflect.Value, depth int) bool {
+	if depth > 100 {
+		return false
+	}
+	if !v.IsValid() {
+		return true
+	}
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		return v.IsNil() || validApprovalStrings(v.Elem(), depth+1)
+	case reflect.String:
+		return utf8.ValidString(v.String())
+	case reflect.Map:
+		return validApprovalMap(v, depth)
+	case reflect.Slice, reflect.Array, reflect.Struct:
+		return validApprovalFields(v, depth)
+
+	default:
+		return true
+	}
+}
+
+func validApprovalMap(v reflect.Value, depth int) bool {
+	iter := v.MapRange()
+	for iter.Next() {
+		if !validApprovalStrings(iter.Key(), depth+1) || !validApprovalStrings(iter.Value(), depth+1) {
+			return false
+		}
+	}
+	return true
+}
+func validApprovalFields(v reflect.Value, depth int) bool {
+	if v.Kind() == reflect.Struct {
+		for i := 0; i < v.NumField(); i++ {
+			if v.Type().Field(i).IsExported() && !validApprovalStrings(v.Field(i), depth+1) {
+				return false
+			}
+		}
+		return true
+	}
+	for i := 0; i < v.Len(); i++ {
+		if !validApprovalStrings(v.Index(i), depth+1) {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *HITLManager) persistedStatus(ctx context.Context, reqID string) (string, error) {
