@@ -203,3 +203,80 @@ func TestSeriesCancellationBeforeClaimAndRetention(t *testing.T) {
 		t.Fatal("live series pruned")
 	}
 }
+
+//nolint:cyclop,gocognit // Models a crash after Telegram acceptance and before the outcome commit.
+func TestSeriesAcceptedSendCrashRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	s := openTestStore(t, root)
+	owner := Owner{123, 17}
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	series, err := s.CreateSeries(ctx, owner, 42, "text", "2027-01-02T09:00:00", "UTC", 3, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC)
+	r, ok, err := s.Claim(ctx, now)
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	sends := 0
+	w := testWorker(s, &now)
+	w.Send = func(context.Context, Reminder) error { sends++; return nil }
+	state, failure := w.deliver(ctx, r)
+	if state != Delivered || failure != "" || sends != 1 {
+		t.Fatalf("acceptance: %s %s sends=%d", state, failure, sends)
+	}
+	// Simulate process death before Finish, then reopen the same database.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, root)
+	if err := s.Recover(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.ListSeries(ctx, owner)
+	if err != nil || len(items) != 1 || items[0].ID != series.ID || items[0].Next == nil || !items[0].Next.Equal(now.AddDate(0, 0, 7)) || len(items[0].Outcomes) != 1 || items[0].Outcomes[0].State != Uncertain {
+		t.Fatalf("recovery lost future occurrence or outcome: %+v %v", items, err)
+	}
+	w = testWorker(s, &now)
+	w.Send = func(context.Context, Reminder) error { sends++; return nil }
+	stepWorker(t, w, now.Add(time.Minute), false)
+	if sends != 1 {
+		t.Fatalf("interrupted occurrence resent: %d", sends)
+	}
+	// The next two rows both survived reopening and remain claimable in order.
+	for i := 1; i <= 2; i++ {
+		due := now.AddDate(0, 0, 7*i)
+		got, found, claimErr := s.Claim(ctx, due)
+		if claimErr != nil || !found || got.SeriesID != series.ID || !got.Due.Equal(due) {
+			t.Fatalf("future %d: %+v %v %v", i, got, found, claimErr)
+		}
+		if err := s.Finish(ctx, got, Delivered, "", due); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSeriesPermanentSendFailureVisible(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t, t.TempDir())
+	owner := Owner{123, 17}
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := s.CreateSeries(ctx, owner, 0, "text", "2027-01-02T09:00:00", "UTC", 1, "", now); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(33 * time.Hour)
+	w := testWorker(s, &now)
+	sends := 0
+	w.Send = func(context.Context, Reminder) error { sends++; return errors.New("permanent") }
+	w.Transient = func(error) bool { return false }
+	stepWorker(t, w, now, true)
+	stepWorker(t, w, now.Add(time.Minute), false)
+	items, err := s.ListSeries(ctx, owner)
+	if err != nil || sends != 1 || len(items) != 1 || len(items[0].Outcomes) != 1 || items[0].Outcomes[0].State != Failed {
+		t.Fatalf("failed outcome: %+v %v sends=%d", items, err, sends)
+	}
+}

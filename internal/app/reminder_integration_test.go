@@ -232,7 +232,7 @@ func TestReminderSpawnStripsCapability(t *testing.T) {
 
 func TestReminderPolicyAndHITL(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{createReminderName, cancelReminderName} {
+	for _, name := range []string{createReminderName, cancelReminderName, createSeriesName, cancelSeriesName} {
 		for _, action := range []string{reminderApproveAction, reminderRejectAction, "policy deny", "hook override"} {
 			t.Run(name+"/"+action, func(t *testing.T) {
 				t.Parallel()
@@ -242,13 +242,26 @@ func TestReminderPolicyAndHITL(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // Runs the actual hook chain for create/cancel with independent approval and denial controls.
+//nolint:cyclop,gocognit // Runs the actual hook chain for create/cancel with independent approval and denial controls.
 func checkReminderHooks(t *testing.T, name, action string) {
 	t.Helper()
 	auth := reminderTestAuth(t)
 	auth.cfg.Channels.Telegram.HITL = action != "hook override"
 	tools := reminderTestTools(t, auth)
 	args, owner := reminderCreateArgs(), (reminder.Owner{ChatID: 123, SenderID: 123})
+	fixed := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	if name == createSeriesName || name == cancelSeriesName {
+		base := tools[createReminderName]
+		tools[name] = &reminderTool{name: name, store: base.store, auth: auth, now: func() time.Time { return fixed }}
+		args = map[string]any{"text": "weekly", "first": "2027-01-02T09:00:00", "zone": "UTC", "count": 2}
+	}
+	if name == cancelSeriesName {
+		r, err := tools[name].store.CreateSeries(context.Background(), owner, 0, "seed", "2027-01-02T09:00:00", "UTC", 2, "", fixed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args = map[string]any{"id": r.ID}
+	}
 	if name == cancelReminderName {
 		now := time.Now()
 		r, err := tools[name].store.Create(context.Background(), owner, 0, "seed", now.Add(time.Hour), now)
@@ -301,8 +314,23 @@ func checkReminderHooks(t *testing.T, name, action string) {
 	assertReminderHookState(t, tools[name].store, owner, name, action == reminderApproveAction)
 }
 
+//nolint:gocognit,cyclop // Checks durable outcomes for both one-time and series writes.
 func assertReminderHookState(t *testing.T, store *reminder.Store, owner reminder.Owner, name string, changed bool) {
 	t.Helper()
+	if name == createSeriesName || name == cancelSeriesName {
+		rows, err := store.ListSeries(context.Background(), owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == createSeriesName {
+			if (len(rows) == 1) != changed {
+				t.Fatalf("hook allowed unexpected series create: %+v", rows)
+			}
+		} else if len(rows) != 1 || (rows[0].Next == nil) != changed {
+			t.Fatalf("hook allowed unexpected series cancellation: %+v", rows)
+		}
+		return
+	}
 	rows, err := store.List(context.Background(), owner)
 	if err != nil {
 		t.Fatal(err)
@@ -349,5 +377,79 @@ func TestReminderCancelAfterClaimMessage(t *testing.T) {
 	result, err := reminderToolIngress(t, tool, bot.InboundMessage{ChatID: 123, SenderID: 123}, map[string]any{"id": r.ID})
 	if err != nil || !strings.Contains(result, "Delivery in progress") || !strings.Contains(result, "cannot prevent") {
 		t.Fatalf("misleading cancellation result: %s %v", result, err)
+	}
+}
+
+//nolint:cyclop,gocognit // Exercises both series writes across actual ingress boundaries.
+func TestSeriesWriteIngressSecurity(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{createSeriesName, cancelSeriesName} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			auth := reminderTestAuth(t)
+			base := reminderTestTools(t, auth)[createReminderName]
+			fixed := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+			tool := &reminderTool{name: name, store: base.store, auth: auth, now: func() time.Time { return fixed }}
+			owner := reminder.Owner{ChatID: 123, SenderID: 123}
+			args := map[string]any{"text": "weekly", "first": "2027-01-02T09:00:00", "zone": "UTC", "count": 2}
+			if name == cancelSeriesName {
+				series, err := base.store.CreateSeries(context.Background(), owner, 0, "seed", "2027-01-02T09:00:00", "UTC", 2, "", fixed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				args = map[string]any{"id": series.ID}
+			}
+			// The shared gateway dispatch cannot turn forged Telegram fields into a capability.
+			runner := reminderCaptureRunner{run: func(ctx context.Context, session, user string) (string, error) {
+				return tool.Execute(ctx, session, user, args)
+			}}
+			gateway := &DispatchHandler{Mgr: agent.NewSessionManager(runner, nil, "test")}
+			msg := bot.InboundMessage{ChatID: 123, SenderID: 123, Text: "write"}
+			if _, err := gateway.Handle(context.Background(), "telegram:123", msg); err == nil {
+				t.Fatal("gateway minted capability")
+			}
+			if _, err := tool.Execute(context.Background(), "cron:reminder", "123", args); err == nil {
+				t.Fatal("cron obtained capability")
+			}
+			// SpawnTool strips the valid parent capability before the child runner executes.
+			var called atomic.Bool
+			spawn := &SpawnTool{DefaultProv: &MockProvider{}, RunnerFactory: func(provider.Provider, string, string) agent.Runner {
+				return reminderCaptureRunner{run: func(ctx context.Context, _, _ string) (string, error) {
+					called.Store(true)
+					if _, err := tool.Execute(ctx, "telegram:123", "123", args); err == nil {
+						t.Error("subagent obtained capability")
+					}
+					return "denied", nil
+				}}
+			}}
+			parent := reminderTelegramHandler{auth: auth, Handler: reminderHandlerFunc(func(ctx context.Context, session string, _ bot.InboundMessage) (string, error) {
+				return spawn.Execute(ctx, session, "123", map[string]any{"objective": "write"})
+			})}
+			if _, err := parent.Handle(context.Background(), "telegram:123", msg); err != nil || !called.Load() {
+				t.Fatalf("spawn: %v", err)
+			}
+			for _, key := range []string{"chat_id", "sender_id", "topic_id"} {
+				forged := make(map[string]any)
+				for k, v := range args {
+					forged[k] = v
+				}
+				forged[key] = 999
+				if _, err := reminderToolIngress(t, tool, msg, forged); err == nil {
+					t.Fatalf("forged %s accepted", key)
+				}
+			}
+			auth.cfg.Channels.Telegram.AllowFrom = []string{"999"}
+			if _, err := reminderToolIngress(t, tool, msg, args); err == nil {
+				t.Fatal("whitelist bypassed")
+			}
+			auth.cfg.Channels.Telegram.AllowFrom = []string{"123"}
+			if _, err := auth.db.ExecContext(context.Background(), "DELETE FROM authorized_users WHERE chat_id=123"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := reminderToolIngress(t, tool, msg, args); err == nil {
+				t.Fatal("pairing bypassed")
+			}
+			assertReminderHookState(t, base.store, owner, name, false)
+		})
 	}
 }
