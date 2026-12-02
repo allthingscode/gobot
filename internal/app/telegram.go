@@ -417,22 +417,12 @@ func (api *TgAPI) SendPlainText(ctx context.Context, msg bot.OutboundMessage) er
 }
 
 // SendWithButtons delivers a message with an inline keyboard markup.
-//
-//nolint:gocognit // Handles draft, generic approval and ordinary button messages.
 func (api *TgAPI) SendWithButtons(ctx context.Context, msg bot.OutboundMessage, buttons [][]bot.Button) error {
 	rows := telegramButtonRows(buttons)
 
-	text, plain := draftApprovalText(msg.Text)
-	if strings.HasPrefix(msg.Text, "**Approval Required**\nTool:\n```\n\"save_gmail_reply_draft\"") && !plain {
-		return fmt.Errorf("invalid draft approval format")
-	}
-	if hasApprovalButton(buttons) && !plain {
-		var err error
-		text, err = genericApprovalText(msg.Text)
-		if err != nil {
-			return fmt.Errorf("invalid approval display: %w", err)
-		}
-		plain = true
+	text, plain, err := approvalButtonText(msg.Text, buttons)
+	if err != nil {
+		return err
 	}
 	params := &telego.SendMessageParams{
 		ChatID:      telego.ChatID{ID: msg.ChatID},
@@ -447,7 +437,7 @@ func (api *TgAPI) SendWithButtons(ctx context.Context, msg bot.OutboundMessage, 
 	if msg.ThreadID > 0 {
 		params.MessageThreadID = int(msg.ThreadID)
 	}
-	err := api.breaker.Execute(func() error {
+	err = api.breaker.Execute(func() error {
 		_, err := api.client.SendMessage(ctx, params)
 		if err != nil {
 			return fmt.Errorf("telegram send with buttons: %w", err)
@@ -458,6 +448,21 @@ func (api *TgAPI) SendWithButtons(ctx context.Context, msg bot.OutboundMessage, 
 		return fmt.Errorf("telego SendWithButtons: %w", err)
 	}
 	return nil
+}
+
+func approvalButtonText(message string, buttons [][]bot.Button) (text string, plain bool, err error) {
+	text, plain = draftApprovalText(message)
+	if strings.HasPrefix(message, "**Approval Required**\nTool:\n```\n\"save_gmail_reply_draft\"") && !plain {
+		return "", false, fmt.Errorf("invalid draft approval format")
+	}
+	if hasApprovalButton(buttons) && !plain {
+		text, err = genericApprovalText(message)
+		if err != nil {
+			return "", false, fmt.Errorf("invalid approval display: %w", err)
+		}
+		plain = true
+	}
+	return text, plain, nil
 }
 
 func telegramButtonRows(buttons [][]bot.Button) [][]telego.InlineKeyboardButton {

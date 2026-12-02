@@ -164,8 +164,6 @@ func renderHITLApproval(toolName string, args map[string]any) (string, error) {
 }
 
 // json.Marshal replaces invalid UTF-8; refuse it before the replacement reaches the display.
-//
-//nolint:gocognit,cyclop // Recursively validates strings in JSON-compatible values.
 func validApprovalStrings(v reflect.Value, depth int) bool {
 	if depth > 100 {
 		return false
@@ -179,26 +177,37 @@ func validApprovalStrings(v reflect.Value, depth int) bool {
 	case reflect.String:
 		return utf8.ValidString(v.String())
 	case reflect.Map:
-		iter := v.MapRange()
-		for iter.Next() {
-			if !validApprovalStrings(iter.Key(), depth+1) || !validApprovalStrings(iter.Value(), depth+1) {
-				return false
-			}
+		return validApprovalMap(v, depth)
+	case reflect.Slice, reflect.Array, reflect.Struct:
+		return validApprovalFields(v, depth)
+
+	default:
+		return true
+	}
+}
+
+func validApprovalMap(v reflect.Value, depth int) bool {
+	iter := v.MapRange()
+	for iter.Next() {
+		if !validApprovalStrings(iter.Key(), depth+1) || !validApprovalStrings(iter.Value(), depth+1) {
+			return false
 		}
-	case reflect.Slice, reflect.Array:
-		for i := 0; i < v.Len(); i++ {
-			if !validApprovalStrings(v.Index(i), depth+1) {
-				return false
-			}
-		}
-	case reflect.Struct:
+	}
+	return true
+}
+func validApprovalFields(v reflect.Value, depth int) bool {
+	if v.Kind() == reflect.Struct {
 		for i := 0; i < v.NumField(); i++ {
 			if v.Type().Field(i).IsExported() && !validApprovalStrings(v.Field(i), depth+1) {
 				return false
 			}
 		}
-	default:
 		return true
+	}
+	for i := 0; i < v.Len(); i++ {
+		if !validApprovalStrings(v.Index(i), depth+1) {
+			return false
+		}
 	}
 	return true
 }

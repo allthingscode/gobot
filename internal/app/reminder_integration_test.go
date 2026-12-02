@@ -249,7 +249,7 @@ func TestReminderPolicyAndHITL(t *testing.T) {
 	}
 }
 
-//nolint:cyclop,gocognit,funlen // Runs the actual hook chain for create/cancel with independent approval and denial controls.
+//nolint:cyclop,gocognit // Runs the actual hook chain for create/cancel with independent approval and denial controls.
 func checkReminderHooks(t *testing.T, name, action string) {
 	t.Helper()
 	auth := reminderTestAuth(t)
@@ -264,9 +264,7 @@ func checkReminderHooks(t *testing.T, name, action string) {
 		tools[name] = &reminderTool{name: name, store: base.store, auth: auth, now: func() time.Time { return fixed }}
 		args = map[string]any{"text": messageText, "first": "2027-01-02T09:00:00", "zone": "UTC", "count": 2}
 	}
-	if action == approvalDisplayFailure {
-		args["text"] = "unsafe\x1b"
-	}
+	setReminderDisplayFailure(args, action)
 	if name == cancelSeriesName {
 		r, err := tools[name].store.CreateSeries(context.Background(), owner, 0, "seed", "2027-01-02T09:00:00", "UTC", 2, "", fixed)
 		if err != nil {
@@ -282,12 +280,7 @@ func checkReminderHooks(t *testing.T, name, action string) {
 		}
 		args = map[string]any{"id": r.ID}
 	}
-	if action == "policy deny" {
-		auth.cfg.Runtime.PolicyFilePath = filepath.Join(auth.cfg.StorageRoot(), "policy.yaml")
-		if err := os.WriteFile(auth.cfg.Runtime.PolicyFilePath, []byte("rules: [{tool: "+name+", decision: deny}]"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	configureReminderPolicy(t, auth, name, action)
 	runner := &AgentRunner{}
 	runner.SetTools([]Tool{tools[name]})
 	api := &calendarApprovalAPI{requests: make(chan calendarApprovalRequest, 1)}
@@ -295,11 +288,7 @@ func checkReminderHooks(t *testing.T, name, action string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if action == "hook override" {
-		hooks.RegisterPreTool(func(context.Context, string, string, map[string]any) (string, error) {
-			return "hook prevented write", nil
-		})
-	}
+	configureReminderOverride(hooks, action)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	handler := reminderTelegramHandler{auth: auth, Handler: reminderHandlerFunc(func(ctx context.Context, session string, _ bot.InboundMessage) (string, error) {
@@ -338,8 +327,37 @@ func checkReminderHooks(t *testing.T, name, action string) {
 		t.Fatalf("hook result: %v", err)
 	}
 	assertReminderHookState(t, tools[name].store, owner, name, action == reminderApproveAction)
+	assertApprovedReminderState(t, action, name, tools[name].store, owner, fixed, displayed)
+}
+
+func configureReminderOverride(hooks *agent.Hooks, action string) {
+	if action == "hook override" {
+		hooks.RegisterPreTool(func(context.Context, string, string, map[string]any) (string, error) {
+			return "hook prevented write", nil
+		})
+	}
+}
+
+func setReminderDisplayFailure(args map[string]any, action string) {
+	if action == approvalDisplayFailure {
+		args["text"] = "unsafe\x1b"
+	}
+}
+
+func configureReminderPolicy(t *testing.T, auth reminderAuthorization, name, action string) {
+	t.Helper()
+	if action == "policy deny" {
+		auth.cfg.Runtime.PolicyFilePath = filepath.Join(auth.cfg.StorageRoot(), "policy.yaml")
+		if err := os.WriteFile(auth.cfg.Runtime.PolicyFilePath, []byte("rules: [{tool: "+name+", decision: deny}]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertApprovedReminderState(t *testing.T, action, name string, store *reminder.Store, owner reminder.Owner, fixed time.Time, displayed map[string]string) {
+	t.Helper()
 	if action == reminderApproveAction && name == createReminderName {
-		rows, err := tools[name].store.List(context.Background(), owner)
+		rows, err := store.List(context.Background(), owner)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -349,21 +367,31 @@ func checkReminderHooks(t *testing.T, name, action string) {
 		assertApprovedReminderDelivery(t, rows[0], displayed["text"])
 	}
 	if action == reminderApproveAction && name == createSeriesName {
-		row, found, err := tools[name].store.Claim(context.Background(), fixed.Add(48*time.Hour))
-		if err != nil || !found || row.Text != displayed["text"] || row.Due.Format("2006-01-02T15:04:05") != displayed["first"] {
-			t.Fatalf("stored series occurrence differs from approval: %+v, %v", row, err)
-		}
-		series, err := tools[name].store.ListSeries(context.Background(), owner)
-		if err != nil || len(series) != 1 || series[0].Zone != displayed["zone"] {
-			t.Fatalf("stored series differs from approval: %+v, %v", series, err)
-		}
-		second, found, err := tools[name].store.Claim(context.Background(), fixed.Add(9*24*time.Hour))
-		if err != nil || !found || second.Text != displayed["text"] || !second.Due.Equal(row.Due.AddDate(0, 0, 7)) || displayed["count"] != "2" {
-			t.Fatalf("second occurrence differs from approval: %+v, %v", second, err)
-		}
-		assertApprovedReminderDelivery(t, row, displayed["text"])
-		assertApprovedReminderDelivery(t, second, displayed["text"])
+		assertApprovedSeries(t, store, owner, fixed, displayed)
 	}
+}
+
+func assertApprovedSeries(t *testing.T, store *reminder.Store, owner reminder.Owner, fixed time.Time, displayed map[string]string) {
+	t.Helper()
+	row, found, err := store.Claim(context.Background(), fixed.Add(48*time.Hour))
+	if err != nil || !found || row.Text != displayed["text"] || row.Due.Format("2006-01-02T15:04:05") != displayed["first"] {
+		t.Fatalf("stored series occurrence differs from approval: %+v, %v", row, err)
+	}
+	series, err := store.ListSeries(context.Background(), owner)
+	if err != nil || len(series) != 1 || series[0].Zone != displayed["zone"] {
+		t.Fatalf("stored series differs from approval: %+v, %v", series, err)
+	}
+	assertSecondApprovedSeries(t, store, fixed, displayed, row)
+	assertApprovedReminderDelivery(t, row, displayed["text"])
+}
+
+func assertSecondApprovedSeries(t *testing.T, store *reminder.Store, fixed time.Time, displayed map[string]string, row reminder.Reminder) {
+	t.Helper()
+	second, found, err := store.Claim(context.Background(), fixed.Add(9*24*time.Hour))
+	if err != nil || !found || second.Text != displayed["text"] || !second.Due.Equal(row.Due.AddDate(0, 0, 7)) || displayed["count"] != "2" {
+		t.Fatalf("second occurrence differs from approval: %+v, %v", second, err)
+	}
+	assertApprovedReminderDelivery(t, second, displayed["text"])
 }
 
 func assertApprovedReminderDelivery(t *testing.T, row reminder.Reminder, text string) {
