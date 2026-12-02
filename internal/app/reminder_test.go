@@ -273,3 +273,45 @@ func TestSharedDispatchCannotMintReminderCapability(t *testing.T) {
 		t.Fatalf("real Telegram entry missing capability: %v", err)
 	}
 }
+
+//nolint:cyclop // Checks all steps of a single owner-bound tool workflow.
+func TestSeriesToolsOwnerAndAuthorization(t *testing.T) {
+	t.Parallel()
+	auth := reminderTestAuth(t)
+	tools := reminderTestTools(t, auth)
+	base := tools[createReminderName]
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	create := &reminderTool{name: createSeriesName, store: base.store, auth: auth, now: func() time.Time { return now }}
+	cancel := &reminderTool{name: cancelSeriesName, store: base.store, auth: auth, now: func() time.Time { return now }}
+	if !create.Declaration().SideEffecting || !cancel.Declaration().SideEffecting {
+		t.Fatal("series writes must require policy and hooks")
+	}
+	msg := bot.InboundMessage{ChatID: 123, SenderID: 123, ThreadID: 42}
+	args := map[string]any{"text": "weekly", "first": "2027-01-02T09:00:00", "zone": "UTC", "count": 2}
+	if _, err := create.Execute(context.Background(), "telegram:123", "123", args); err == nil {
+		t.Fatal("missing trusted ingress accepted")
+	}
+	args["owner"] = 123
+	if _, err := reminderToolIngress(t, create, msg, args); err == nil {
+		t.Fatal("forged owner accepted")
+	}
+	delete(args, "owner")
+	result, err := reminderToolIngress(t, create, msg, args)
+	var saved reminder.Series
+	if err != nil || json.Unmarshal([]byte(result), &saved) != nil || saved.ID == "" || saved.Next == nil {
+		t.Fatalf("create %s: %v", result, err)
+	}
+	listSeries := &reminderTool{name: listSeriesName, store: base.store, auth: auth}
+	listed, err := reminderToolIngress(t, listSeries, msg, nil)
+	if err != nil || !strings.Contains(listed, saved.ID) {
+		t.Fatalf("list %s: %v", listed, err)
+	}
+	other := msg
+	other.SenderID++
+	if _, err = reminderToolIngress(t, cancel, other, map[string]any{"id": saved.ID}); !errors.Is(err, reminder.ErrNotFound) {
+		t.Fatalf("cross-owner: %v", err)
+	}
+	if _, err = reminderToolIngress(t, cancel, msg, map[string]any{"id": saved.ID}); err != nil {
+		t.Fatal(err)
+	}
+}

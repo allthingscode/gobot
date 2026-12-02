@@ -58,7 +58,7 @@ CREATE INDEX IF NOT EXISTS reminders_finished ON reminders(finished_ms);
 	if err != nil {
 		return fmt.Errorf("reminder initialize schema: %w", err)
 	}
-	return nil
+	return s.migrateSeries(ctx)
 }
 
 // Close releases SQLite resources.
@@ -97,7 +97,7 @@ func (s *Store) Create(ctx context.Context, owner Owner, topicID int64, text str
 	return r, nil
 }
 
-const reminderColumns = `id,chat_id,sender_id,topic_id,text,due,state,attempts,next_ms,failure`
+const reminderColumns = `id,chat_id,sender_id,topic_id,text,due,state,attempts,next_ms,failure,COALESCE(series_id,'')`
 
 type rowScanner interface {
 	Scan(...any) error
@@ -107,7 +107,7 @@ func scanReminder(row rowScanner) (Reminder, error) {
 	var r Reminder
 	var due string
 	var nextMS int64
-	if err := row.Scan(&r.ID, &r.Owner.ChatID, &r.Owner.SenderID, &r.TopicID, &r.Text, &due, &r.State, &r.Attempts, &nextMS, &r.Failure); err != nil {
+	if err := row.Scan(&r.ID, &r.Owner.ChatID, &r.Owner.SenderID, &r.TopicID, &r.Text, &due, &r.State, &r.Attempts, &nextMS, &r.Failure, &r.SeriesID); err != nil {
 		return Reminder{}, fmt.Errorf("reminder scan: %w", err)
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, due)
@@ -123,7 +123,7 @@ func (s *Store) List(ctx context.Context, owner Owner) ([]Reminder, error) {
 	if err := owner.Validate(); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+reminderColumns+` FROM reminders WHERE chat_id=? AND sender_id=? ORDER BY due_ms,id`, owner.ChatID, owner.SenderID)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+reminderColumns+` FROM reminders WHERE chat_id=? AND sender_id=? AND series_id IS NULL ORDER BY due_ms,id`, owner.ChatID, owner.SenderID)
 	if err != nil {
 		return nil, fmt.Errorf("reminder list: %w", err)
 	}
@@ -152,12 +152,12 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, id string, now time.Tim
 		return "", fmt.Errorf("reminder cancel transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(ctx, `UPDATE reminders SET state=?,finished_ms=? WHERE id=? AND chat_id=? AND sender_id=? AND state=?`, Cancelled, now.UnixMilli(), id, owner.ChatID, owner.SenderID, Pending)
+	_, err = tx.ExecContext(ctx, `UPDATE reminders SET state=?,finished_ms=? WHERE id=? AND chat_id=? AND sender_id=? AND state=? AND series_id IS NULL`, Cancelled, now.UnixMilli(), id, owner.ChatID, owner.SenderID, Pending)
 	if err != nil {
 		return "", fmt.Errorf("reminder cancel update: %w", err)
 	}
 	var state State
-	err = tx.QueryRowContext(ctx, `SELECT state FROM reminders WHERE id=? AND chat_id=? AND sender_id=?`, id, owner.ChatID, owner.SenderID).Scan(&state)
+	err = tx.QueryRowContext(ctx, `SELECT state FROM reminders WHERE id=? AND chat_id=? AND sender_id=? AND series_id IS NULL`, id, owner.ChatID, owner.SenderID).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}

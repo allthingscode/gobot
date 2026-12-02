@@ -1,0 +1,282 @@
+//nolint:testpackage // Exercises transactional storage and deterministic worker steps.
+package reminder
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestWeeklyTimes(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name, first, zone, end string
+		count                  int
+		valid                  bool
+	}{
+		{"offset change", "2027-03-07T09:00:00", "America/Chicago", "", 2, true},
+		{"later spring gap", "2027-03-07T02:30:00", "America/Chicago", "", 2, false},
+		{"later autumn fold", "2027-10-31T01:30:00", "America/Chicago", "", 2, false},
+		{"unknown zone", "2027-03-07T09:00:00", "Unknown/Zone", "", 2, false},
+		{"end inclusive", "2027-01-08T09:00:00", "UTC", "2027-01-15", 0, true},
+		{"end before", "2027-01-08T09:00:00", "UTC", "2027-01-07", 0, false},
+		{"cap", "2027-01-08T09:00:00", "UTC", "", 53, false},
+		{"end cap", "2027-01-08T09:00:00", "UTC", "2028-12-30", 0, false},
+		{"past", "2026-12-31T09:00:00", "UTC", "", 1, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			times, err := weeklyTimes(tc.first, tc.zone, tc.count, tc.end, now)
+			if (err == nil) != tc.valid {
+				t.Fatalf("times=%v err=%v", times, err)
+			}
+			if tc.name == "offset change" {
+				if times[0].Hour() != 9 || times[1].Hour() != 9 || times[1].Sub(times[0]) != 167*time.Hour {
+					t.Fatalf("offset transition: %v", times)
+				}
+			}
+		})
+	}
+}
+
+//nolint:cyclop // Verifies the complete interrupted-claim and cancellation sequence.
+func TestSeriesDispatchRecoveryAndCancellation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	s := openTestStore(t, root)
+	owner := Owner{123, 17}
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	series, err := s.CreateSeries(ctx, owner, 42, "text", "2027-01-02T09:00:00", "UTC", 4, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CancelSeries(ctx, Owner{123, 18}, series.ID, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unauthorized cancel: %v", err)
+	}
+	now = time.Date(2027, 1, 17, 9, 0, 0, 0, time.UTC)
+	r, ok, err := s.Claim(ctx, now)
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if r.SeriesID != series.ID {
+		t.Fatalf("wrong series: %+v", r)
+	}
+	inFlight, err := s.CancelSeries(ctx, owner, series.ID, now)
+	if err != nil || !inFlight {
+		t.Fatalf("cancel in flight: %v %v", inFlight, err)
+	}
+	if err = s.Recover(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err = s.Claim(ctx, now.Add(14*24*time.Hour)); err != nil || ok {
+		t.Fatalf("claim after cancellation: %v %v", ok, err)
+	}
+	items, err := s.ListSeries(ctx, owner)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("list: %v %v", items, err)
+	}
+	counts := map[State]int{}
+	for _, out := range items[0].Outcomes {
+		counts[out.State]++
+	}
+	if counts[Skipped] != 2 || counts[Uncertain] != 1 || items[0].Next != nil {
+		t.Fatalf("outcomes: %+v", items[0])
+	}
+}
+
+func TestSeriesFailureDoesNotRetryAndRollback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t, t.TempDir())
+	owner := Owner{123, 17}
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	execTestSQL(t, s, `CREATE TRIGGER reject_second BEFORE INSERT ON reminders WHEN NEW.ordinal=2 BEGIN SELECT RAISE(ABORT,'injected'); END`)
+	if _, err := s.CreateSeries(ctx, owner, 0, "text", "2027-01-02T09:00:00", "UTC", 2, "", now); err == nil {
+		t.Fatal("expected rollback")
+	}
+	items, err := s.ListSeries(ctx, owner)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("partial transaction: %v %v", items, err)
+	}
+	execTestSQL(t, s, `DROP TRIGGER reject_second`)
+	_, err = s.CreateSeries(ctx, owner, 0, "text", "2027-01-02T09:00:00", "UTC", 1, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(33 * time.Hour)
+	w := testWorker(s, &now)
+	sends := 0
+	w.Send = func(context.Context, Reminder) error { sends++; return errors.New("transient") }
+	stepWorker(t, w, now, true)
+	stepWorker(t, w, now.Add(time.Minute), false)
+	items, err = s.ListSeries(ctx, owner)
+	if err != nil || sends != 1 || len(items[0].Outcomes) != 1 || items[0].Outcomes[0].State != Uncertain {
+		t.Fatalf("failure: %v %v sends=%d", items, err, sends)
+	}
+}
+
+//nolint:cyclop // Checks migration and reopening of the same populated database.
+func TestSeriesMigrationPreservesOneTime(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	dir := filepath.Join(root, "reminders")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "reminders.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(ctx, `CREATE TABLE reminders (id TEXT PRIMARY KEY,chat_id INTEGER NOT NULL,sender_id INTEGER NOT NULL,topic_id INTEGER NOT NULL,text TEXT NOT NULL,due TEXT NOT NULL,due_ms INTEGER NOT NULL,next_ms INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('pending','dispatching','delivered','cancelled','failed')),attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 3),finished_ms INTEGER,failure TEXT NOT NULL DEFAULT ''); INSERT INTO reminders(id,chat_id,sender_id,topic_id,text,due,due_ms,next_ms,state) VALUES ('old',123,17,42,'old','2027-01-02T09:00:00Z',1798880400000,1798880400000,'pending')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := openTestStore(t, root)
+	rows, err := s.List(ctx, Owner{123, 17})
+	if err != nil || len(rows) != 1 || rows[0].ID != "old" || rows[0].TopicID != 42 {
+		t.Fatalf("migrated rows: %+v %v", rows, err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, root)
+	rows, err = s.List(ctx, Owner{123, 17})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("reopen rows: %+v %v", rows, err)
+	}
+}
+
+//nolint:gocognit,cyclop // Exercises cancellation ordering and retention over one database lifetime.
+func TestSeriesCancellationBeforeClaimAndRetention(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t, t.TempDir())
+	owner := Owner{123, 17}
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	v, err := s.CreateSeries(ctx, owner, 0, "text", "2027-01-02T09:00:00", "UTC", 2, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inFlight, err := s.CancelSeries(ctx, owner, v.ID, now)
+	if err != nil || inFlight {
+		t.Fatalf("cancel: %v %v", inFlight, err)
+	}
+	if _, ok, err := s.Claim(ctx, now.Add(14*24*time.Hour)); err != nil || ok {
+		t.Fatalf("cancelled claim: %v %v", ok, err)
+	}
+	// An old terminal occurrence can expire without losing a later pending one.
+	v, err = s.CreateSeries(ctx, owner, 0, "text", "2027-01-02T09:00:00", "UTC", 10, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.Claim(ctx, now.Add(58*time.Hour)); err != nil || ok {
+		t.Fatalf("skip: %v %v", ok, err)
+	}
+	if err = s.Prune(ctx, now.Add(33*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListSeries(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range list {
+		if item.ID == v.ID {
+			found = true
+			if item.Next == nil || len(item.Outcomes) != 0 {
+				t.Fatalf("live series retention: %+v", item)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("live series pruned")
+	}
+}
+
+//nolint:cyclop,gocognit // Models a crash after Telegram acceptance and before the outcome commit.
+func TestSeriesAcceptedSendCrashRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	s := openTestStore(t, root)
+	owner := Owner{123, 17}
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	series, err := s.CreateSeries(ctx, owner, 42, "text", "2027-01-02T09:00:00", "UTC", 3, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC)
+	r, ok, err := s.Claim(ctx, now)
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	sends := 0
+	w := testWorker(s, &now)
+	w.Send = func(context.Context, Reminder) error { sends++; return nil }
+	state, failure := w.deliver(ctx, r)
+	if state != Delivered || failure != "" || sends != 1 {
+		t.Fatalf("acceptance: %s %s sends=%d", state, failure, sends)
+	}
+	// Simulate process death before Finish, then reopen the same database.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, root)
+	if err := s.Recover(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.ListSeries(ctx, owner)
+	if err != nil || len(items) != 1 || items[0].ID != series.ID || items[0].Next == nil || !items[0].Next.Equal(now.AddDate(0, 0, 7)) || len(items[0].Outcomes) != 1 || items[0].Outcomes[0].State != Uncertain {
+		t.Fatalf("recovery lost future occurrence or outcome: %+v %v", items, err)
+	}
+	w = testWorker(s, &now)
+	w.Send = func(context.Context, Reminder) error { sends++; return nil }
+	stepWorker(t, w, now.Add(time.Minute), false)
+	if sends != 1 {
+		t.Fatalf("interrupted occurrence resent: %d", sends)
+	}
+	// The next two rows both survived reopening and remain claimable in order.
+	for i := 1; i <= 2; i++ {
+		due := now.AddDate(0, 0, 7*i)
+		got, found, claimErr := s.Claim(ctx, due)
+		if claimErr != nil || !found || got.SeriesID != series.ID || !got.Due.Equal(due) {
+			t.Fatalf("future %d: %+v %v %v", i, got, found, claimErr)
+		}
+		if err := s.Finish(ctx, got, Delivered, "", due); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSeriesPermanentSendFailureVisible(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t, t.TempDir())
+	owner := Owner{123, 17}
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := s.CreateSeries(ctx, owner, 0, "text", "2027-01-02T09:00:00", "UTC", 1, "", now); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(33 * time.Hour)
+	w := testWorker(s, &now)
+	sends := 0
+	w.Send = func(context.Context, Reminder) error { sends++; return errors.New("permanent") }
+	w.Transient = func(error) bool { return false }
+	stepWorker(t, w, now, true)
+	stepWorker(t, w, now.Add(time.Minute), false)
+	items, err := s.ListSeries(ctx, owner)
+	if err != nil || sends != 1 || len(items) != 1 || len(items[0].Outcomes) != 1 || items[0].Outcomes[0].State != Failed {
+		t.Fatalf("failed outcome: %+v %v sends=%d", items, err, sends)
+	}
+}

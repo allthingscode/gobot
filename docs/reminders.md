@@ -24,8 +24,7 @@ even if they supply a Telegram-looking session key or destination arguments.
 Creation and cancellation use the usual tool policy, Telegram approval setting
 and lifecycle hooks. Text must be nonempty, valid UTF-8 and at most 4096 bytes.
 Stored text is sent literally without Markdown or HTML parsing. It cannot invoke
-a model, dispatch a tool or execute instructions. Recurrence and snoozing are not
-supported.
+a model, dispatch a tool or execute instructions. Snoozing is not supported.
 
 ## Delivery and failures
 
@@ -66,3 +65,30 @@ accepts a message but before the delivered state commits, or a timeout after
 acceptance, can cause a duplicate on recovery or retry. Delivery is not exactly
 once. Check the reminder ID and delivery history before recreating uncertain
 work.
+
+## Weekly series
+
+Ask, for example, "Remind me every Friday at 9 AM in America/Chicago for four
+weeks." Supply a future first local date and time, an available IANA time zone,
+and either a count from 1 to 52 or an inclusive end date producing at most 52
+occurrences. Gobot saves the series and its original chat and topic atomically,
+and returns the series ID and next saved occurrence with its offset. Weekly
+occurrences follow local calendar time across offset changes. The entire request
+is rejected if any occurrence is ambiguous or nonexistent due to a clock change,
+or if the named zone data is unavailable. Saved instants are not revised when
+zone rules are updated.
+
+Ask "List my reminders" to see series separately, including their next pending
+time and retained skipped, failed or uncertain outcomes. Ask "Cancel series
+<ID>" to cancel all pending occurrences. Cancellation reports whether a claim
+was already in flight; a claimed send cannot be recalled. Both actions use the
+same authenticated owner, policy, approval and hooks as one-time reminders.
+
+A series occurrence more than 24 hours late is marked `skipped` rather than
+sent; more recent overdue work can still be sent. Each occurrence has at most one
+send attempt. An interrupted claim is `uncertain` after restart, even if the send
+had not started, because Telegram acceptance and the database cannot commit
+atomically. It is never automatically retried or reported delivered. Inspect the
+outcome and decide whether to create a new reminder. Series terminal outcomes
+remain visible for 30 days; pending future occurrences are retained. The retry
+and duplicate behavior described above applies to one-time reminders.

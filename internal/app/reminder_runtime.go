@@ -54,7 +54,7 @@ func setupReminders(ctx context.Context, cfg *config.Config, runner *AgentRunner
 	for _, tool := range runner.ToolsByName {
 		tools = append(tools, tool)
 	}
-	for _, name := range []string{createReminderName, listRemindersName, cancelReminderName} {
+	for _, name := range []string{createReminderName, listRemindersName, cancelReminderName, createSeriesName, listSeriesName, cancelSeriesName} {
 		tools = append(tools, &reminderTool{name: name, store: store, auth: runtime.auth})
 	}
 	runner.SetTools(tools)
