@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	reminderApproveAction = "approve"
-	reminderRejectAction  = "reject"
+	reminderApproveAction  = "approve"
+	reminderRejectAction   = "reject"
+	approvalDisplayFailure = "display failure"
 )
 
 type reminderPlainCaller struct {
@@ -240,20 +241,31 @@ func TestReminderPolicyAndHITL(t *testing.T) {
 			})
 		}
 	}
+	for _, name := range []string{createReminderName, createSeriesName} {
+		t.Run(name+"/display failure", func(t *testing.T) {
+			t.Parallel()
+			checkReminderHooks(t, name, approvalDisplayFailure)
+		})
+	}
 }
 
-//nolint:cyclop,gocognit // Runs the actual hook chain for create/cancel with independent approval and denial controls.
+//nolint:cyclop,gocognit,funlen // Runs the actual hook chain for create/cancel with independent approval and denial controls.
 func checkReminderHooks(t *testing.T, name, action string) {
 	t.Helper()
 	auth := reminderTestAuth(t)
 	auth.cfg.Channels.Telegram.HITL = action != "hook override"
 	tools := reminderTestTools(t, auth)
 	args, owner := reminderCreateArgs(), (reminder.Owner{ChatID: 123, SenderID: 123})
+	const messageText = "hello 世界\n`reminder`"
+	args["text"] = messageText
 	fixed := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	if name == createSeriesName || name == cancelSeriesName {
 		base := tools[createReminderName]
 		tools[name] = &reminderTool{name: name, store: base.store, auth: auth, now: func() time.Time { return fixed }}
-		args = map[string]any{"text": "weekly", "first": "2027-01-02T09:00:00", "zone": "UTC", "count": 2}
+		args = map[string]any{"text": messageText, "first": "2027-01-02T09:00:00", "zone": "UTC", "count": 2}
+	}
+	if action == approvalDisplayFailure {
+		args["text"] = "unsafe\x1b"
 	}
 	if name == cancelSeriesName {
 		r, err := tools[name].store.CreateSeries(context.Background(), owner, 0, "seed", "2027-01-02T09:00:00", "UTC", 2, "", fixed)
@@ -278,7 +290,7 @@ func checkReminderHooks(t *testing.T, name, action string) {
 	}
 	runner := &AgentRunner{}
 	runner.SetTools([]Tool{tools[name]})
-	api := &hitlLoopAPI{requests: make(chan [][]bot.Button, 1)}
+	api := &calendarApprovalAPI{requests: make(chan calendarApprovalRequest, 1)}
 	hooks, hitl, err := SetupHooks(auth.cfg, runner, &agent.SessionManager{}, api, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -300,18 +312,54 @@ func checkReminderHooks(t *testing.T, name, action string) {
 	}()
 	if action == reminderApproveAction || action == reminderRejectAction {
 		select {
-		case buttons := <-api.requests:
+		case request := <-api.requests:
+			if name == createReminderName || name == createSeriesName {
+				if !strings.Contains(request.message.Text, "| hello 世界\n") || !strings.Contains(request.message.Text, "| `reminder`\n") {
+					t.Fatalf("approval lost reminder text: %q", request.message.Text)
+				}
+			}
 			assertReminderHookState(t, tools[name].store, owner, name, false)
-			completeHITLLoopRequest(t, ctx, cancel, hitl, action, buttons)
+			completeHITLLoopRequest(t, ctx, cancel, hitl, action, request.buttons)
 		case <-ctx.Done():
 			t.Fatal("no reminder approval request")
 		}
 	}
 	err = <-done
-	if (err != nil) != (action == reminderRejectAction || action == "policy deny") {
+	if (err != nil) != (action == reminderRejectAction || action == "policy deny" || action == approvalDisplayFailure) {
 		t.Fatalf("hook result: %v", err)
 	}
 	assertReminderHookState(t, tools[name].store, owner, name, action == reminderApproveAction)
+	if action == reminderApproveAction && name == createReminderName {
+		rows, err := tools[name].store.List(context.Background(), owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 0 || rows[0].Text != messageText {
+			t.Fatalf("stored reminder differs from approval: %+v", rows)
+		}
+		assertApprovedReminderDelivery(t, rows[0], messageText)
+	}
+	if action == reminderApproveAction && name == createSeriesName {
+		row, found, err := tools[name].store.Claim(context.Background(), fixed.Add(48*time.Hour))
+		if err != nil || !found || row.Text != messageText {
+			t.Fatalf("stored series occurrence differs from approval: %+v, %v", row, err)
+		}
+		assertApprovedReminderDelivery(t, row, messageText)
+	}
+}
+
+func assertApprovedReminderDelivery(t *testing.T, row reminder.Reminder, text string) {
+	t.Helper()
+	runtime, caller, _ := reminderTestRuntime(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := runtime.worker.Send(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	params := <-caller.params
+	if params.Text != text || params.ParseMode != "" || params.ChatID.ID != row.Owner.ChatID || int64(params.MessageThreadID) != row.TopicID {
+		t.Fatalf("delivery differs from approved reminder: %+v", params)
+	}
 }
 
 //nolint:gocognit,cyclop // Checks durable outcomes for both one-time and series writes.

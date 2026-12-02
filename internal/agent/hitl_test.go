@@ -413,7 +413,11 @@ func TestRenderHITLApproval(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assertHITLHTML(t, renderHITLApproval(tc.tool, tc.args), tc.tool, tc.args)
+			text, err := renderHITLApproval(tc.tool, tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertHITLHTML(t, text, tc.tool, tc.args)
 		})
 	}
 }
@@ -484,5 +488,28 @@ func TestHITLRequestApprovalFormatting(t *testing.T) {
 	}
 	if !reflect.DeepEqual(store.statuses, []string{hitlSending, hitlApproved, hitlPending}) {
 		t.Fatalf("lifecycle changed: %v", store.statuses)
+	}
+}
+
+func TestHITLRejectsUnrepresentableArguments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"invalid utf8", map[string]any{"value": string([]byte{0xff})}},
+		{"unmarshalable", map[string]any{"value": make(chan int)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			api := &formattingHITLAPI{onSend: func(context.Context, bot.OutboundMessage, [][]bot.Button) error {
+				t.Fatal("unexpected approval send")
+				return nil
+			}}
+			m := NewHITLManager(api, nil, []string{"risk"})
+			if approved, err := m.RequestApproval(context.Background(), "telegram:123", "risk", tc.args); err == nil || approved {
+				t.Fatalf("approval=%v error=%v", approved, err)
+			}
+		})
 	}
 }

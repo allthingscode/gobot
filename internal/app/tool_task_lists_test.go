@@ -29,7 +29,8 @@ const (
 	taskFixtureUnique  = `{"kind":"tasks#taskLists","items":[{"id":"other","title":"Home"},{"id":"chosen/a?b%","title":"Work"}]}`
 	taskFixtureDup     = `{"kind":"tasks#taskLists","items":[{"id":"chosen/a?b%","title":"Work"},{"id":"other","title":"Work"}]}`
 	taskFixtureRenamed = `{"kind":"tasks#taskLists","items":[{"id":"chosen/a?b%","title":"Renamed"}]}`
-	taskFixtureTitle   = "Follow up"
+	taskFixtureTitle   = "Follow up 世界\n`title`"
+	taskFixtureNotes   = "Notes 世界\n`details`"
 	taskFixtureDefault = `{"kind":"tasks#taskList","id":"chosen/a?b%","title":"Work"}`
 )
 
@@ -114,7 +115,7 @@ func (f *taskListFixture) directoryResponse() *http.Response {
 func assertTaskCreateRequest(t *testing.T, r *http.Request) {
 	t.Helper()
 	var req map[string]string
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req["title"] != taskFixtureTitle {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req["title"] != taskFixtureTitle || req["notes"] != taskFixtureNotes {
 		t.Errorf("create body = %v, error = %v", req, err)
 	}
 }
@@ -264,7 +265,7 @@ type taskApprovalCase struct {
 func TestTaskCreationAfterDestinationApproval(t *testing.T) {
 	for _, tc := range []taskApprovalCase{
 		{name: "approved named", action: "approve", listName: "Work", lookups: 2, writes: 1},
-		{name: "rejected", action: "reject", lookups: 1, wantErr: agent.ErrToolDenied},
+		{name: "rejected", action: "reject", listName: "Work", lookups: 1, wantErr: agent.ErrToolDenied},
 		{name: "canceled", action: calendarCancelAction, lookups: 1, wantErr: context.Canceled},
 		{name: "approval deadline", action: hitlDeadlineAction, lookups: 1, wantErr: context.DeadlineExceeded},
 		{name: "policy denied", policy: "deny", wantErr: agent.ErrToolDenied},
@@ -293,6 +294,10 @@ func TestTaskCreationAfterDestinationApproval(t *testing.T) {
 		{name: "default disagrees with directory", defaultList: `{"kind":"tasks#taskList","id":"chosen/a?b%","title":"Renamed"}`, lookups: 1, aliases: 1, errorText: "does not match the accessible directory"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { runTaskApprovalCase(t, tc) })
+	}
+	t.Run("display failure", checkTaskCreationDisplayFailure)
+	for _, action := range []string{reminderApproveAction, calendarRejectAction, approvalDisplayFailure} {
+		t.Run("calendar binding/"+action, func(t *testing.T) { checkCalendarDisplayedPatch(t, action) })
 	}
 }
 
@@ -362,7 +367,10 @@ func assertTaskCreationResult(t *testing.T, tc taskApprovalCase, result string, 
 }
 
 func taskCreationModelArgs(tc taskApprovalCase) map[string]any {
-	args := map[string]any{"title": taskFixtureTitle, "destination_warning": "model-supplied warning"}
+	args := map[string]any{"title": taskFixtureTitle, "notes": taskFixtureNotes, "destination_warning": "model-supplied warning"}
+	if tc.action == approvalDisplayFailure {
+		args["notes"] = "unsafe\x1b"
+	}
 	if tc.listName != "" {
 		args[taskListNameArg] = tc.listName
 	}
@@ -403,7 +411,7 @@ func executeTaskCreationThroughApproval(t *testing.T, root string, tc taskApprov
 		}
 		return *messages[0].Content.Str, nil
 	}
-	if tc.action == "" {
+	if immediateTaskDispatch(tc.action) {
 		result, err := dispatch()
 		select {
 		case <-api.requests:
@@ -438,10 +446,29 @@ func executeTaskCreationThroughApproval(t *testing.T, root string, tc taskApprov
 	}
 }
 
+func immediateTaskDispatch(action string) bool {
+	return action == "" || action == approvalDisplayFailure
+}
+
+func checkTaskCreationDisplayFailure(t *testing.T) {
+	fixture := &taskListFixture{body: taskFixtureUnique, path: taskFixturePath}
+	root := fixture.install(t)
+	_, err := executeTaskCreationThroughApproval(t, root, taskApprovalCase{action: approvalDisplayFailure, channelHITL: true, listName: "Work"}, func() {})
+	if err == nil {
+		t.Fatal("display failure must prevent task creation")
+	}
+	assertTaskRequests(t, fixture, 1, 0, 0)
+}
+
 func assertTaskCreationApproval(t *testing.T, text, warning string) {
 	t.Helper()
-	if !strings.Contains(text, `"tasklist_name": "Work"`) || !strings.Contains(text, `"tasklist_id": "chosen/a?b%"`) {
+	if !strings.Contains(text, `| tasklist_name`) || !strings.Contains(text, `| chosen/a?b%`) {
 		t.Errorf("approval is missing the exact pair: %s", text)
+	}
+	for _, want := range []string{"| Follow up 世界\n", "| `title`\n", "| Notes 世界\n", "| `details`\n", "| Work\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("approval missing %q", want)
+		}
 	}
 	if strings.Contains(text, "model-supplied warning") ||
 		(warning == "" && strings.Contains(text, "destination_warning")) ||

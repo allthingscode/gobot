@@ -3,8 +3,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,12 +21,15 @@ import (
 	agentctx "github.com/allthingscode/gobot/internal/context"
 	"github.com/allthingscode/gobot/internal/integrations/google"
 	"github.com/allthingscode/gobot/internal/provider"
+	"github.com/allthingscode/gobot/internal/resilience"
+	telego "github.com/mymmrac/telego"
 )
 
 const (
-	calendarCancelAction = "cancel"
-	calendarRejectAction = "reject"
-	forgedCalendarValue  = "forged"
+	calendarCancelAction  = "cancel"
+	calendarRejectAction  = "reject"
+	forgedCalendarValue   = "forged"
+	calendarProposedStart = "2026-11-02T10:00:00-06:00"
 )
 
 type calendarApprovalRequest struct {
@@ -38,6 +44,18 @@ type calendarApprovalAPI struct {
 
 func (a *calendarApprovalAPI) Send(context.Context, bot.OutboundMessage) error { return nil }
 func (a *calendarApprovalAPI) SendWithButtons(ctx context.Context, message bot.OutboundMessage, buttons [][]bot.Button) error {
+	capture := &approvalCapture{messages: make(chan telego.SendMessageParams, 1)}
+	client, err := telego.NewBot("123456789:abcdefghijklmnopqrstuvwxyzABCDEFGHI", telego.WithDiscardLogger(), telego.WithAPICaller(capture))
+	if err != nil {
+		return fmt.Errorf("create test client: %w", err)
+	}
+	breaker := resilience.New("approval-integration", 1, time.Minute, time.Hour)
+	defer breaker.Stop()
+	api := &TgAPI{client: client, breaker: breaker}
+	if err := api.SendWithButtons(ctx, message, buttons); err != nil {
+		return fmt.Errorf("approval display: %w", err)
+	}
+	message.Text = (<-capture.messages).Text
 	select {
 	case a.requests <- calendarApprovalRequest{message, buttons}:
 		return nil
@@ -64,7 +82,7 @@ func (c *calendarDeadlineContext) Err() error {
 
 func calendarRescheduleArgs() map[string]any {
 	return map[string]any{"calendar_id": "primary", "event_id": "second-match",
-		"start_time": "2026-11-02T10:00:00-06:00", "end_time": "2026-11-02T11:00:00-06:00",
+		"start_time": calendarProposedStart, "end_time": "2026-11-02T11:00:00-06:00",
 		"approved": true, "etag": forgedCalendarValue, "original_title": forgedCalendarValue}
 }
 
@@ -72,6 +90,92 @@ func fetchedCalendarEvent(id string) google.PrimaryCalendarEvent {
 	return google.PrimaryCalendarEvent{CalendarID: "primary", ID: id, ETag: `"fetched-v1"`, Summary: "Ambiguous planning title",
 		Start: google.PrimaryEventTime{DateTime: "2026-11-01T10:00:00-06:00"},
 		End:   google.PrimaryEventTime{DateTime: "2026-11-01T11:00:00-06:00"}}
+}
+
+func checkCalendarDisplayedPatch(t *testing.T, action string) {
+	t.Helper()
+	root := t.TempDir()
+	token, err := json.Marshal(map[string]any{"token": "offline", "expiry": time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(google.GoogleTokenPath(root), token, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	event := fetchedCalendarEvent("second-match")
+	event.Status = "confirmed"
+	event.Summary = "Planning 世界\n`title`"
+	event.Location = "Room 世界\n`place`"
+	if action == approvalDisplayFailure {
+		event.Summary += "\x1b"
+	}
+	patches := setupCalendarPatchFixture(t, event)
+	runner, _, _, _ := newHITLLoop(t, hitlLoopCase{tool: rescheduleCalendarToolName, enabled: true})
+	api := &calendarApprovalAPI{requests: make(chan calendarApprovalRequest, 1)}
+	_, hitl, err := SetupHooks(runner.Cfg, runner, &agent.SessionManager{}, api, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.SetTools([]Tool{&rescheduleCalendarTool{secretsRoot: root, reschedule: google.ReschedulePrimaryEvent}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := runner.executeSingleToolCall(ctx, "telegram:123", "", rescheduleCalendarToolName, calendarRescheduleArgs(), 0, 0)
+		done <- err
+	}()
+	if action != approvalDisplayFailure {
+		request := awaitCalendarApproval(t, api, done)
+		assertDisplayedCalendarSnapshot(t, request.message.Text, event)
+		if patches.Load() != 0 {
+			t.Fatal("PATCH before approval")
+		}
+		finishCalendarApproval(t, hitl, ctx, request, action, cancel)
+	}
+	err = <-done
+	if (err == nil) != (action == reminderApproveAction) || (patches.Load() == 1) != (action == reminderApproveAction) {
+		t.Fatalf("action=%s err=%v patches=%d", action, err, patches.Load())
+	}
+}
+
+func setupCalendarPatchFixture(t *testing.T, event google.PrimaryCalendarEvent) *atomic.Int32 {
+	t.Helper()
+	patches := &atomic.Int32{}
+	old := google.TimeoutClient
+	google.TimeoutClient = &http.Client{Transport: calendarFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPatch {
+			patches.Add(1)
+			assertDisplayedCalendarPatch(t, r, event.ETag)
+			return taskFixtureResponse(http.StatusOK, `{}`), nil
+		}
+		body, err := json.Marshal(event)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body))), Header: make(http.Header)}, nil
+	})}
+	t.Cleanup(func() { google.TimeoutClient = old })
+	return patches
+}
+
+func assertDisplayedCalendarPatch(t *testing.T, r *http.Request, etag string) {
+	t.Helper()
+	if r.URL.EscapedPath() != "/calendar/v3/calendars/primary/events/second-match" || r.Header.Get("If-Match") != etag || r.URL.Query().Get("sendUpdates") != "all" {
+		t.Errorf("conditional PATCH: %s %v", r.URL, r.Header)
+	}
+	var body map[string]google.PrimaryEventTime
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 2 || body["start"].DateTime != calendarProposedStart || body["end"].DateTime != "2026-11-02T11:00:00-06:00" {
+		t.Errorf("PATCH body: %+v, %v", body, err)
+	}
+}
+
+func assertDisplayedCalendarSnapshot(t *testing.T, text string, event google.PrimaryCalendarEvent) {
+	t.Helper()
+	for _, value := range []string{"| Planning 世界\n", "| `title`\n", "| Room 世界\n", "| `place`\n", event.ID, event.ETag, event.Start.DateTime, event.End.DateTime, calendarProposedStart, "2026-11-02T11:00:00-06:00", "sendUpdates=all"} {
+		if !strings.Contains(text, value) {
+			t.Errorf("display missing %q", value)
+		}
+	}
 }
 
 type calendarHITLCase struct {

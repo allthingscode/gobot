@@ -417,21 +417,22 @@ func (api *TgAPI) SendPlainText(ctx context.Context, msg bot.OutboundMessage) er
 }
 
 // SendWithButtons delivers a message with an inline keyboard markup.
+//
+//nolint:gocognit // Handles draft, generic approval and ordinary button messages.
 func (api *TgAPI) SendWithButtons(ctx context.Context, msg bot.OutboundMessage, buttons [][]bot.Button) error {
-	rows := make([][]telego.InlineKeyboardButton, len(buttons))
-	for i, row := range buttons {
-		rows[i] = make([]telego.InlineKeyboardButton, len(row))
-		for j, btn := range row {
-			rows[i][j] = telego.InlineKeyboardButton{
-				Text:         btn.Text,
-				CallbackData: btn.Data,
-			}
-		}
-	}
+	rows := telegramButtonRows(buttons)
 
 	text, plain := draftApprovalText(msg.Text)
 	if strings.HasPrefix(msg.Text, "**Approval Required**\nTool:\n```\n\"save_gmail_reply_draft\"") && !plain {
 		return fmt.Errorf("invalid draft approval format")
+	}
+	if hasApprovalButton(buttons) && !plain {
+		var err error
+		text, err = genericApprovalText(msg.Text)
+		if err != nil {
+			return fmt.Errorf("invalid approval display: %w", err)
+		}
+		plain = true
 	}
 	params := &telego.SendMessageParams{
 		ChatID:      telego.ChatID{ID: msg.ChatID},
@@ -457,6 +458,32 @@ func (api *TgAPI) SendWithButtons(ctx context.Context, msg bot.OutboundMessage, 
 		return fmt.Errorf("telego SendWithButtons: %w", err)
 	}
 	return nil
+}
+
+func telegramButtonRows(buttons [][]bot.Button) [][]telego.InlineKeyboardButton {
+	rows := make([][]telego.InlineKeyboardButton, len(buttons))
+	for i, row := range buttons {
+		rows[i] = make([]telego.InlineKeyboardButton, len(row))
+		for j, btn := range row {
+			rows[i][j] = telego.InlineKeyboardButton{
+				Text:         btn.Text,
+				CallbackData: btn.Data,
+			}
+		}
+	}
+
+	return rows
+}
+
+func hasApprovalButton(buttons [][]bot.Button) bool {
+	for _, row := range buttons {
+		for _, button := range row {
+			if strings.HasPrefix(button.Data, "hitl:") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Stop performs a graceful shutdown of the Telegram API adapter.
