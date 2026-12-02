@@ -250,6 +250,9 @@ func appendGmailTools(cfg *config.Config, secretsRoot string, tools []Tool, regi
 		if cfg.Runtime.GmailReadonly {
 			tools = append(tools, newSearchGmailTool(gmailSecrets, tracer))
 			tools = append(tools, newReadGmailTool(gmailSecrets, tracer))
+			if cfg.Runtime.GmailReplyDrafts {
+				tools = append(tools, newDraftReplyTool(gmailSecrets))
+			}
 			slog.Info("run: registered gmail tools (send, search, read)")
 		} else {
 			slog.Info("run: registered gmail tools (send only; gmail_readonly=false)")

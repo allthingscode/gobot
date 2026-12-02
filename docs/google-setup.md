@@ -212,3 +212,9 @@ Use the `data:` path printed by `gobot init`, or resolve it from `runtime.storag
 | **Verification** | Not required | Not required (for up to 100 test users) |
 | **Token Life** | Indefinite (until revoked) | **7 Days** |
 | **Setup Complexity** | Low | Low |
+
+### Gmail reply drafts
+
+Set `runtime.gmail_readonly` and `runtime.gmail_reply_drafts` to `true` to enable the reply draft tool; drafts are disabled by default. Configure a Gmail read grant (`gmail.readonly` or a broader grant) and `https://www.googleapis.com/auth/gmail.compose`, or retain an existing full Gmail grant. Existing configured scopes and defaults are unchanged. Google compose permission also permits sending, although this tool only creates drafts. After updating configured scopes, the owner must run `gobot reauth` and consent to the requested permissions.
+
+For deployment, the owner should select a known message in Telegram, approve a short reply draft, inspect the recipient, subject, threading and text in Gmail, and send or delete it manually. If creation reports an unknown outcome, check Gmail for the draft before trying again.

@@ -94,7 +94,11 @@ func (r *AgentRunner) executeToolCallState(ctx context.Context, call toolCallSta
 	return TruncateToolResult(result, r.MaxToolResultBytes), nil
 }
 
+//nolint:cyclop // preserves normal hooks for the draft authorization context.
 func (r *AgentRunner) runToolWithHooks(ctx context.Context, call toolCallState) (string, error) {
+	if call.name == draftReplyToolName {
+		ctx = context.WithValue(ctx, draftAuthorizationKey{}, &draftAuthorization{})
+	}
 	if _, ok := r.ToolsByName[call.name].(*CreateTaskTool); ok {
 		ctx = context.WithValue(ctx, taskCreationKey{}, &taskCreation{
 			userID:    call.userID,

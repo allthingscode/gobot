@@ -258,12 +258,15 @@ func (s *Service) GetMessage(ctx context.Context, id string) (*Message, error) {
 		req.Header.Set("Authorization", "Bearer "+s.accessToken)
 		resp, err := s.httpClient.Do(req)
 		if err != nil {
+			var urlErr *url.Error
+			if errors.As(err, &urlErr) {
+				err = urlErr.Err
+			}
 			return fmt.Errorf("http get: %w", err)
 		}
 		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
-			b, _ := io.ReadAll(resp.Body)
-			return &resilience.HTTPStatusError{StatusCode: resp.StatusCode, Body: string(b)}
+			return &resilience.HTTPStatusError{StatusCode: resp.StatusCode}
 		}
 		return json.NewDecoder(resp.Body).Decode(&msg)
 	})

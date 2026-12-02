@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -428,11 +429,19 @@ func (api *TgAPI) SendWithButtons(ctx context.Context, msg bot.OutboundMessage, 
 		}
 	}
 
+	text, plain := draftApprovalText(msg.Text)
+	if strings.HasPrefix(msg.Text, "**Approval Required**\nTool:\n```\n\"save_gmail_reply_draft\"") && !plain {
+		return fmt.Errorf("invalid draft approval format")
+	}
 	params := &telego.SendMessageParams{
 		ChatID:      telego.ChatID{ID: msg.ChatID},
 		Text:        telegram.ToHTML(msg.Text),
 		ParseMode:   telego.ModeHTML,
 		ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: rows},
+	}
+	if plain {
+		params.Text = text
+		params.ParseMode = ""
 	}
 	if msg.ThreadID > 0 {
 		params.MessageThreadID = int(msg.ThreadID)
@@ -461,4 +470,23 @@ func (api *TgAPI) Stop() {
 	if g != nil {
 		<-g.done
 	}
+}
+
+// draftApprovalText recognizes the fixed HITL envelope and displays decoded values as plain text.
+func draftApprovalText(text string) (string, bool) {
+	const prefix = "**Approval Required**\nTool:\n```\n\"save_gmail_reply_draft\"\n```\nArgs:\n```\n"
+	if !strings.HasPrefix(text, prefix) || !strings.HasSuffix(text, "\n```") {
+		return "", false
+	}
+	var a struct {
+		Source    string `json:"source_id"`
+		Thread    string `json:"thread_id"`
+		Recipient string `json:"recipient"`
+		Subject   string `json:"subject"`
+		Reply     string `json:"reply"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(text, prefix), "\n```")), &a) != nil {
+		return "", false
+	}
+	return fmt.Sprintf("Approval required: save Gmail reply draft\nSource ID: %s\nThread ID: %s\nRecipient: %s\nSubject: %s\n\nComplete reply:\n%s", a.Source, a.Thread, a.Recipient, a.Subject, a.Reply), true
 }
