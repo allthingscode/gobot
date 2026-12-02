@@ -126,6 +126,8 @@ func InitIdempotency(ctx context.Context, cfg *config.Config, runner *AgentRunne
 }
 
 // SetupHooks initializes and registers lifecycle hooks for the agent and runner.
+//
+//nolint:gocognit,cyclop // wires policy and feature-specific approval hooks.
 func SetupHooks(cfg *config.Config, runner *AgentRunner, mgr *agent.SessionManager, api bot.API, store agent.CheckpointStore) (*agent.Hooks, *agent.HITLManager, error) {
 	policyPath := agent.ResolvePolicyFilePath(cfg.PolicyFilePath(), cfg.StorageRoot())
 	policy, err := agent.NewFilePolicy(policyPath)
@@ -144,6 +146,16 @@ func SetupHooks(cfg *config.Config, runner *AgentRunner, mgr *agent.SessionManag
 	approvalHooks.RegisterPreTool(agent.NewPolicyHook(policy, hitl).PreToolHook)
 	approvalHooks.RegisterPreTool(hitl.PreToolHook)
 	hooks.RegisterPreTool(func(ctx context.Context, session, name string, args map[string]any) (string, error) {
+		if name == draftReplyToolName {
+			if policy.Evaluate(ctx, agent.PolicyContext{ToolName: name, SessionKey: session, Args: args}) == agent.PolicyDeny || !cfg.HumanInTheLoop() || !bot.IsTelegramSession(session) || bot.IsCronSession(session) {
+				return "", fmt.Errorf("%w: draft requires interactive approval", agent.ErrToolDenied)
+			}
+			tool, ok := runner.ToolsByName[name].(*draftReplyTool)
+			if !ok {
+				return "", fmt.Errorf("%w: draft tool unavailable", agent.ErrToolDenied)
+			}
+			return tool.executeApproved(ctx, session, args, hitl)
+		}
 		if name == rescheduleCalendarToolName {
 			return authorizeCalendarReschedule(ctx, session, args, runner, cfg, policy, hitl)
 		}
