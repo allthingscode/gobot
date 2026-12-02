@@ -310,13 +310,22 @@ func checkReminderHooks(t *testing.T, name, action string) {
 		_, err := handler.Handle(ctx, "telegram:123", bot.InboundMessage{ChatID: 123, SenderID: 123})
 		done <- err
 	}()
+	var displayed map[string]string
 	if action == reminderApproveAction || action == reminderRejectAction {
 		select {
 		case request := <-api.requests:
-			if name == createReminderName || name == createSeriesName {
-				if !strings.Contains(request.message.Text, "| hello 世界\n") || !strings.Contains(request.message.Text, "| `reminder`\n") {
-					t.Fatalf("approval lost reminder text: %q", request.message.Text)
+			tool, values := capturedApproval(t, request.message.Text)
+			if tool != name {
+				t.Fatalf("displayed tool = %q, want %q", tool, name)
+			}
+			displayed = values
+			for key, value := range args {
+				if displayed[key] != fmt.Sprint(value) {
+					t.Fatalf("displayed %s = %q, want %v", key, displayed[key], value)
 				}
+			}
+			if len(displayed) != len(args) {
+				t.Fatalf("displayed arguments = %v, want %v", displayed, args)
 			}
 			assertReminderHookState(t, tools[name].store, owner, name, false)
 			completeHITLLoopRequest(t, ctx, cancel, hitl, action, request.buttons)
@@ -334,17 +343,26 @@ func checkReminderHooks(t *testing.T, name, action string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rows) == 0 || rows[0].Text != messageText {
+		if len(rows) == 0 || rows[0].Text != displayed["text"] || rows[0].Due.Format(time.RFC3339) != displayed["time"] {
 			t.Fatalf("stored reminder differs from approval: %+v", rows)
 		}
-		assertApprovedReminderDelivery(t, rows[0], messageText)
+		assertApprovedReminderDelivery(t, rows[0], displayed["text"])
 	}
 	if action == reminderApproveAction && name == createSeriesName {
 		row, found, err := tools[name].store.Claim(context.Background(), fixed.Add(48*time.Hour))
-		if err != nil || !found || row.Text != messageText {
+		if err != nil || !found || row.Text != displayed["text"] || row.Due.Format("2006-01-02T15:04:05") != displayed["first"] {
 			t.Fatalf("stored series occurrence differs from approval: %+v, %v", row, err)
 		}
-		assertApprovedReminderDelivery(t, row, messageText)
+		series, err := tools[name].store.ListSeries(context.Background(), owner)
+		if err != nil || len(series) != 1 || series[0].Zone != displayed["zone"] {
+			t.Fatalf("stored series differs from approval: %+v, %v", series, err)
+		}
+		second, found, err := tools[name].store.Claim(context.Background(), fixed.Add(9*24*time.Hour))
+		if err != nil || !found || second.Text != displayed["text"] || !second.Due.Equal(row.Due.AddDate(0, 0, 7)) || displayed["count"] != "2" {
+			t.Fatalf("second occurrence differs from approval: %+v, %v", second, err)
+		}
+		assertApprovedReminderDelivery(t, row, displayed["text"])
+		assertApprovedReminderDelivery(t, second, displayed["text"])
 	}
 }
 

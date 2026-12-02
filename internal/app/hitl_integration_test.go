@@ -109,7 +109,8 @@ func checkCalendarDisplayedPatch(t *testing.T, action string) {
 	if action == approvalDisplayFailure {
 		event.Summary += "\x1b"
 	}
-	patches := setupCalendarPatchFixture(t, event)
+	var displayed map[string]string
+	patches := setupCalendarPatchFixture(t, event, func() map[string]string { return displayed })
 	runner, _, _, _ := newHITLLoop(t, hitlLoopCase{tool: rescheduleCalendarToolName, enabled: true})
 	api := &calendarApprovalAPI{requests: make(chan calendarApprovalRequest, 1)}
 	_, hitl, err := SetupHooks(runner.Cfg, runner, &agent.SessionManager{}, api, nil)
@@ -126,7 +127,7 @@ func checkCalendarDisplayedPatch(t *testing.T, action string) {
 	}()
 	if action != approvalDisplayFailure {
 		request := awaitCalendarApproval(t, api, done)
-		assertDisplayedCalendarSnapshot(t, request.message.Text, event)
+		displayed = assertDisplayedCalendarSnapshot(t, request.message.Text, event)
 		if patches.Load() != 0 {
 			t.Fatal("PATCH before approval")
 		}
@@ -138,14 +139,14 @@ func checkCalendarDisplayedPatch(t *testing.T, action string) {
 	}
 }
 
-func setupCalendarPatchFixture(t *testing.T, event google.PrimaryCalendarEvent) *atomic.Int32 {
+func setupCalendarPatchFixture(t *testing.T, event google.PrimaryCalendarEvent, displayed func() map[string]string) *atomic.Int32 {
 	t.Helper()
 	patches := &atomic.Int32{}
 	old := google.TimeoutClient
 	google.TimeoutClient = &http.Client{Transport: calendarFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodPatch {
 			patches.Add(1)
-			assertDisplayedCalendarPatch(t, r, event.ETag)
+			assertDisplayedCalendarPatch(t, r, displayed())
 			return taskFixtureResponse(http.StatusOK, `{}`), nil
 		}
 		body, err := json.Marshal(event)
@@ -158,24 +159,30 @@ func setupCalendarPatchFixture(t *testing.T, event google.PrimaryCalendarEvent) 
 	return patches
 }
 
-func assertDisplayedCalendarPatch(t *testing.T, r *http.Request, etag string) {
+func assertDisplayedCalendarPatch(t *testing.T, r *http.Request, values map[string]string) {
 	t.Helper()
-	if r.URL.EscapedPath() != "/calendar/v3/calendars/primary/events/second-match" || r.Header.Get("If-Match") != etag || r.URL.Query().Get("sendUpdates") != "all" {
-		t.Errorf("conditional PATCH: %s %v", r.URL, r.Header)
+	if r.URL.EscapedPath() != "/calendar/v3/calendars/"+values["calendar_id"]+"/events/"+values["event_id"] || r.Header.Get("If-Match") != values["etag"] || r.URL.Query().Get("sendUpdates") != "all" || values["notifications"] != "All guests will receive update notifications (sendUpdates=all)." {
+		t.Errorf("conditional PATCH differs from approval: %s %v %v", r.URL, r.Header, values)
 	}
 	var body map[string]google.PrimaryEventTime
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 2 || body["start"].DateTime != calendarProposedStart || body["end"].DateTime != "2026-11-02T11:00:00-06:00" {
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 2 || body["start"].DateTime != values["proposed_start"] || body["end"].DateTime != values["proposed_end"] {
 		t.Errorf("PATCH body: %+v, %v", body, err)
 	}
 }
 
-func assertDisplayedCalendarSnapshot(t *testing.T, text string, event google.PrimaryCalendarEvent) {
+func assertDisplayedCalendarSnapshot(t *testing.T, text string, event google.PrimaryCalendarEvent) map[string]string {
 	t.Helper()
-	for _, value := range []string{"| Planning 世界\n", "| `title`\n", "| Room 世界\n", "| `place`\n", event.ID, event.ETag, event.Start.DateTime, event.End.DateTime, calendarProposedStart, "2026-11-02T11:00:00-06:00", "sendUpdates=all"} {
-		if !strings.Contains(text, value) {
-			t.Errorf("display missing %q", value)
+	tool, values := capturedApproval(t, text)
+	expected := map[string]string{"calendar_id": event.CalendarID, "event_id": event.ID, "etag": event.ETag, "original_title": event.Summary, "original_location": event.Location, "original_start": event.Start.DateTime, "original_end": event.End.DateTime, "proposed_start": calendarProposedStart, "proposed_end": "2026-11-02T11:00:00-06:00", "notifications": "All guests will receive update notifications (sendUpdates=all).", "selection": "Approve explicitly selects ONLY this exact event, even if lookup found multiple matches. Reject if this is not the event you intended."}
+	if tool != rescheduleCalendarToolName || values["operation_id"] == "" || len(values) != len(expected)+1 {
+		t.Fatalf("unexpected approval: %q %v", tool, values)
+	}
+	for key, want := range expected {
+		if values[key] != want {
+			t.Errorf("approval %s = %q, want %q", key, values[key], want)
 		}
 	}
+	return values
 }
 
 type calendarHITLCase struct {
@@ -793,4 +800,101 @@ func TestCalendarConflictPropagatesThroughRunner(t *testing.T) {
 			}
 		})
 	}
+}
+
+type approvalDecoder struct {
+	t     *testing.T
+	text  string
+	lines []string
+	pos   int
+}
+
+func (d *approvalDecoder) take(want string) {
+	d.t.Helper()
+	if d.pos >= len(d.lines) || d.lines[d.pos] != want {
+		d.t.Fatalf("approval line %d: want %q, got %q", d.pos, want, d.text)
+	}
+	d.pos++
+}
+
+func (d *approvalDecoder) parseString(indent string) string {
+	d.t.Helper()
+	if d.pos >= len(d.lines) {
+		d.t.Fatal("missing string header")
+	}
+	var bytes, count int
+	if n, err := fmt.Sscanf(d.lines[d.pos], indent+"string (%d bytes, %d lines):", &bytes, &count); n != 2 || err != nil || count < 1 {
+		d.t.Fatalf("invalid string header: %q", d.lines[d.pos])
+	}
+	d.pos++
+	values := make([]string, count)
+	for i := range values {
+		if d.pos >= len(d.lines) || !strings.HasPrefix(d.lines[d.pos], indent+"| ") {
+			d.t.Fatalf("invalid string line in %q", d.text)
+		}
+		values[i] = strings.TrimPrefix(d.lines[d.pos], indent+"| ")
+		d.pos++
+	}
+	value := strings.Join(values, "\n")
+	if len(value) != bytes {
+		d.t.Fatalf("string length = %d, declared %d", len(value), bytes)
+	}
+	return value
+}
+
+func (d *approvalDecoder) parseValue() string {
+	d.t.Helper()
+	if d.pos >= len(d.lines) {
+		d.t.Fatal("missing value")
+	}
+	switch {
+	case strings.HasPrefix(d.lines[d.pos], "  string ("):
+		return d.parseString("  ")
+	case strings.HasPrefix(d.lines[d.pos], "  number: "):
+		value := strings.TrimPrefix(d.lines[d.pos], "  number: ")
+		d.pos++
+		return value
+	default:
+		d.t.Fatalf("unexpected value: %q", d.lines[d.pos])
+		return ""
+	}
+}
+
+func (d *approvalDecoder) parseArguments() map[string]string {
+	d.t.Helper()
+	var count int
+	if d.pos >= len(d.lines) {
+		d.t.Fatal("missing object")
+	}
+	if n, err := fmt.Sscanf(d.lines[d.pos], "object (%d fields):", &count); n != 1 || err != nil || count < 0 {
+		d.t.Fatalf("invalid object header: %q", d.lines[d.pos])
+	}
+	d.pos++
+	args := make(map[string]string, count)
+	for i := 0; i < count; i++ {
+		d.take("key:")
+		key := d.parseString("  ")
+		d.take("value:")
+		if _, exists := args[key]; exists {
+			d.t.Fatalf("duplicate key %q", key)
+		}
+		args[key] = d.parseValue()
+	}
+	return args
+}
+
+// capturedApproval decodes complete framed scalar values, independently of the renderer.
+func capturedApproval(t *testing.T, text string) (tool string, args map[string]string) {
+	t.Helper()
+	d := approvalDecoder{t: t, text: text, lines: strings.Split(text, "\n")}
+	d.take("Approval required")
+	d.take("Tool:")
+	tool = d.parseString("")
+	d.take("Arguments:")
+	args = d.parseArguments()
+	d.take("")
+	if d.pos != len(d.lines) {
+		t.Fatalf("unexpected trailing approval lines: %q", d.lines[d.pos:])
+	}
+	return tool, args
 }

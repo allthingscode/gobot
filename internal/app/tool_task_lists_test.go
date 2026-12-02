@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -35,6 +36,7 @@ const (
 )
 
 type taskListFixture struct {
+	displayed     map[string]string
 	body          string
 	status        int
 	path          string
@@ -81,18 +83,26 @@ func (f *taskListFixture) respond(t *testing.T, r *http.Request) *http.Response 
 		t.Errorf("request URL = %s, want path %s", r.URL, f.path)
 	}
 	if r.Method == http.MethodPost {
-		if f.lookups.Load() != 2 {
-			t.Error("task creation must check the directory twice before POST")
-		}
-		f.writes.Add(1)
-		assertTaskCreateRequest(t, r)
-		return taskFixtureResponse(http.StatusOK, `{"id":"new-task"}`)
+		return f.respondCreate(t, r)
 	}
 	f.reads.Add(1)
 	if r.Method != http.MethodGet || r.URL.Query().Get("showCompleted") != "false" {
 		t.Errorf("unexpected list request %s %s", r.Method, r.URL)
 	}
 	return taskFixtureResponse(http.StatusOK, `{"items":[{"title":"Open task","status":"needsAction"},{"title":"Finished task","status":"completed"}]}`)
+}
+
+func (f *taskListFixture) respondCreate(t *testing.T, r *http.Request) *http.Response {
+	t.Helper()
+	if f.lookups.Load() != 2 {
+		t.Error("task creation must check the directory twice before POST")
+	}
+	f.writes.Add(1)
+	assertTaskCreateRequest(t, r, f.displayed)
+	if f.displayed != nil && r.URL.EscapedPath() != "/tasks/v1/lists/"+url.PathEscape(f.displayed["tasklist_id"])+"/tasks" {
+		t.Errorf("destination differs from approval: %s", r.URL)
+	}
+	return taskFixtureResponse(http.StatusOK, `{"id":"new-task"}`)
 }
 
 func (f *taskListFixture) directoryResponse() *http.Response {
@@ -112,11 +122,14 @@ func (f *taskListFixture) directoryResponse() *http.Response {
 	return taskFixtureResponse(status, body)
 }
 
-func assertTaskCreateRequest(t *testing.T, r *http.Request) {
+func assertTaskCreateRequest(t *testing.T, r *http.Request, displayed map[string]string) {
 	t.Helper()
 	var req map[string]string
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req["title"] != taskFixtureTitle || req["notes"] != taskFixtureNotes {
 		t.Errorf("create body = %v, error = %v", req, err)
+	}
+	if displayed != nil && (len(req) != 2 || req["title"] != displayed["title"] || req["notes"] != displayed["notes"]) {
+		t.Errorf("request differs from approval: %v vs %v", req, displayed)
 	}
 }
 
@@ -330,7 +343,8 @@ func runTaskApprovalCase(t *testing.T, tc taskApprovalCase) {
 		tc.channelHITL = true
 	}
 	root := fixture.install(t)
-	result, err := executeTaskCreationThroughApproval(t, root, tc, func() {
+	result, err := executeTaskCreationThroughApproval(t, root, tc, func(values map[string]string) {
+		fixture.displayed = values
 		assertTaskRequests(t, fixture, 1, 0, 0)
 		if tc.afterApproval != "" {
 			fixture.body = tc.afterApproval
@@ -382,7 +396,7 @@ func taskCreationModelArgs(tc taskApprovalCase) map[string]any {
 	return args
 }
 
-func executeTaskCreationThroughApproval(t *testing.T, root string, tc taskApprovalCase, beforeApproval func()) (string, error) {
+func executeTaskCreationThroughApproval(t *testing.T, root string, tc taskApprovalCase, beforeApproval func(map[string]string)) (string, error) {
 	t.Helper()
 	runner, _, _, _ := newHITLLoop(t, hitlLoopCase{
 		tool: createTaskToolName, policy: tc.policy, highRisk: tc.highRisk,
@@ -428,8 +442,8 @@ func executeTaskCreationThroughApproval(t *testing.T, root string, tc taskApprov
 		done <- err
 	}()
 	request := awaitCalendarApproval(t, api, done)
-	assertTaskCreationApproval(t, request.message.Text, tc.warning)
-	beforeApproval()
+	values := assertTaskCreationApproval(t, request.message.Text, tc.warning)
+	beforeApproval(values)
 	finishCalendarApproval(t, hitl, ctx, request, tc.action, func() {
 		if tc.action == hitlDeadlineAction {
 			close(deadline.done)
@@ -453,28 +467,23 @@ func immediateTaskDispatch(action string) bool {
 func checkTaskCreationDisplayFailure(t *testing.T) {
 	fixture := &taskListFixture{body: taskFixtureUnique, path: taskFixturePath}
 	root := fixture.install(t)
-	_, err := executeTaskCreationThroughApproval(t, root, taskApprovalCase{action: approvalDisplayFailure, channelHITL: true, listName: "Work"}, func() {})
+	_, err := executeTaskCreationThroughApproval(t, root, taskApprovalCase{action: approvalDisplayFailure, channelHITL: true, listName: "Work"}, func(map[string]string) {})
 	if err == nil {
 		t.Fatal("display failure must prevent task creation")
 	}
 	assertTaskRequests(t, fixture, 1, 0, 0)
 }
 
-func assertTaskCreationApproval(t *testing.T, text, warning string) {
+func assertTaskCreationApproval(t *testing.T, text, warning string) map[string]string {
 	t.Helper()
-	if !strings.Contains(text, `| tasklist_name`) || !strings.Contains(text, `| chosen/a?b%`) {
-		t.Errorf("approval is missing the exact pair: %s", text)
+	tool, values := capturedApproval(t, text)
+	if tool != createTaskToolName {
+		t.Fatalf("tool = %q", tool)
 	}
-	for _, want := range []string{"| Follow up 世界\n", "| `title`\n", "| Notes 世界\n", "| `details`\n", "| Work\n"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("approval missing %q", want)
-		}
+	if values["title"] != taskFixtureTitle || values["notes"] != taskFixtureNotes || values["tasklist_name"] != "Work" || values["tasklist_id"] != taskFixtureID || values["destination_warning"] != warning {
+		t.Fatalf("approval values = %v", values)
 	}
-	if strings.Contains(text, "model-supplied warning") ||
-		(warning == "" && strings.Contains(text, "destination_warning")) ||
-		(warning != "" && !strings.Contains(text, warning)) {
-		t.Errorf("unexpected destination warning: %s", text)
-	}
+	return values
 }
 
 //nolint:paralleltest // The fixture installs a package-level HTTP client.
