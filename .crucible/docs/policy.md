@@ -222,7 +222,10 @@ The blast-radius control is **not the list itself** - it is the **scope gate** t
 In addition to circuit breakers, `crucible.ps1` enforces runtime validation gates before accepting handoffs:
 
 - **Unchecked task.md Quality Gate**: `crucible.ps1` blocks any handoff where the source specialist's `task.md` still has an item under `## Task List` marked `[ ]` (unchecked) or `[/]` (in progress), or carrying a marker it does not recognize. Items outside that section warn without blocking, and `[-]` marks an item as deliberately skipped. The failure names the offending lines, not only how many there are.
-- **Budget Tier Cross-Validation**: `crucible.ps1` reads the backlog spec frontmatter at task initialization and overrides the handoff's `budget_tier` if it mismatches. Specialists cannot escalate their own budget tier.
+- **Budget Tier Cross-Validation**: A spec/handoff tier mismatch fails validation
+  unless an accepted grooming gate record authorizes that exact handoff's raise.
+  The spec then supplies the effective tier. See the Grooming Gate in
+  [the orchestrator SOP](../sops/orchestrator.md) for the human decision procedure.
 - **Log-Derived Handoff Count**: `crucible.ps1` counts `session_end` events in the task-scoped pipeline log and overrides the agent-reported `cumulative_handoff_count` if it is lower (preventing budget under-reporting).
 - **Scan Limit**: `crucible.ps1` auto-kickoff scans at most 5 items in a single run.
 - **Backlog Integrity**: On a `grooming` or `deployment` handoff, `crucible.ps1` runs `validate-backlog.ps1` against the project's backlog. A non-zero exit blocks the handoff (exit 2) with "YOU must fix BACKLOG.md before proceeding."

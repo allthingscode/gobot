@@ -2980,6 +2980,25 @@ try { Invoke-HumanGate -Context `$ctx } finally { Pop-Location }
         Assert-Result -Name "menu decision command names the root as a literal" -Condition ($menu.Contains("-ProjectRoot '" + $caseRoot + "'") -and $menu.Contains("-GateOutcome <choice>")) -FailureMessage $menu
     }
 
+    $results += Run-Test -Name 'A grooming budget acceptance cannot authorize deployment' -Body {
+        $decision = [pscustomobject]@{
+            outcome = 'accepted'; source_phase = 'grooming'; target_phase = 'implementation'
+            budget_raise = @{ from = 'medium'; to = 'high' }
+        }
+        $deployment = [pscustomobject]@{ source_phase = 'deployment'; target_phase = 'done' }
+        Assert-Result -Name 'budget acceptance is not deployment acceptance' `
+            -Condition (-not (Test-HumanGateDecisionApplies -Decision $decision -Handoff $deployment)) `
+            -FailureMessage 'A grooming budget raise would bypass the deployment gate'
+        $decision.target_phase = 'done'
+        $closure = [pscustomobject]@{ source_phase = 'grooming'; target_phase = 'done' }
+        Assert-Result -Name 'a grooming closure still honors its own decision' `
+            -Condition (Test-HumanGateDecisionApplies -Decision $decision -Handoff $closure) `
+            -FailureMessage 'The grooming closure lost its own acceptance'
+        Assert-Result -Name 'a closure acceptance is not deployment acceptance' `
+            -Condition (-not (Test-HumanGateDecisionApplies -Decision $decision -Handoff $deployment)) `
+            -FailureMessage 'A grooming closure would bypass the deployment gate'
+    }
+
     $results += Run-Test -Name "Every outcome the CLI accepts reaches a dispatch arm" -Body {
         # The pairing the fix above depends on: -GateOutcome validates against
         # Get-HumanGateOutcomes, so any value on that list which the dispatcher does not

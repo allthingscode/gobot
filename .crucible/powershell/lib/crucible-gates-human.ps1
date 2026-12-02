@@ -381,6 +381,81 @@ function Assert-HumanGateDecisionSafe {
     $null = Test-GitDiscardSafe -Directory $ProjectRoot -Operation "$Outcome decision unwind" -AllowConfiguredRuntime -IncludeUntracked:$false -ResetTarget $target -Refuse
 }
 
+function Test-HumanGateDecisionApplies {
+    param($Decision, $Handoff)
+    # Legacy terminal decisions retain their existing semantics. A grooming budget
+    # acceptance must never pass a later deployment gate in the same cycle.
+    if (-not $Decision.PSObject.Properties['budget_raise']) { return $true }
+    return ($Decision.PSObject.Properties['source_phase'] -and
+        $Decision.PSObject.Properties['target_phase'] -and
+        $Decision.source_phase -eq $Handoff.source_phase -and
+        $Decision.target_phase -eq 'done' -and $Handoff.target_phase -eq 'done')
+}
+
+function Get-GroomingBudgetRaisePlan {
+    param($Handoff, [string]$BudgetTier, [string]$ProjectRoot)
+    if ($null -eq $Handoff -or $Handoff.source_phase -ne 'grooming') {
+        throw '-BudgetTier is valid only at the grooming gate with -GateOutcome accepted.'
+    }
+    $tiers = @(Get-BudgetTierList)
+    $spec = Get-SpecBudgetTier -Task $Handoff.task_id -ProjectRoot $ProjectRoot -IncludePath -Validate
+    if (-not $spec['Path'] -or -not $spec.Tier -or -not $Handoff.PSObject.Properties['budget_tier']) {
+        throw '-BudgetTier requires an existing spec and handoff budget tier; no default is allowed.'
+    }
+    if (([string]$Handoff.budget_tier).ToLowerInvariant() -cne $spec.Tier.ToLowerInvariant()) {
+        throw ('-BudgetTier requires the spec and handoff tiers to match before the raise. ' +
+            'If a raise was already recorded, fix the later failure and rerun plain -Init ' +
+            'with -TaskId and -ProjectRoot, without -BudgetTier, -GateOutcome or -GateReason.')
+    }
+    if ($tiers -cnotcontains $BudgetTier -or
+        [array]::IndexOf($tiers, $BudgetTier) -le [array]::IndexOf($tiers, $spec.Tier)) {
+        throw "-BudgetTier must raise the current tier '$($spec.Tier)' to a higher tier: $($tiers -join ', ')."
+    }
+    $specPath = Resolve-FilesystemPath -Path $spec['Path']
+    $original = [IO.File]::ReadAllText($specPath)
+    $front = [regex]::Match($original, '(?s)\A---[^\S\r\n]*\r?\n.*?\r?\n---[^\S\r\n]*(?=\r?\n|$)')
+    $fields = [regex]::Matches($front.Value, '(?m)^[ \t]*budget_tier[ \t]*:[^\r\n]*')
+    if (-not $front.Success -or $fields.Count -ne 1) {
+        throw '-BudgetTier requires exactly one budget_tier in delimited spec frontmatter.'
+    }
+    $field = $fields[0]
+    $updated = $original.Remove($field.Index, $field.Length).Insert($field.Index, "budget_tier: $BudgetTier")
+    return @{ SpecPath = $specPath; Original = $original; Updated = $updated; From = $spec.Tier; To = $BudgetTier }
+}
+
+function Invoke-GroomingBudgetRaise {
+    param([Parameter(Mandatory=$true)][hashtable]$Context)
+    Assert-CrucibleContextKeys -Context $Context -RequiredKeys @('GateReason') `
+        -NonNullKeys @('BudgetRaise', 'Handoff', 'LatestHandoff', 'SessionDir', 'RepoRoot', 'BudgetCeilings')
+    $plan = $Context.BudgetRaise
+    $handoff = $Context.Handoff
+    # The immutable input digest prevents a decision from authorizing another handoff,
+    # including one for the same task and cycle with different contents.
+    $decision = [pscustomobject]@{
+        outcome = 'accepted'; reason = $Context.GateReason
+        source_phase = $handoff.source_phase; target_phase = $handoff.target_phase
+        budget_raise = [ordered]@{
+            from = $plan.From; to = $plan.To
+            handoff_sha256 = (Get-FileHash -LiteralPath $Context.LatestHandoff.FullName -Algorithm SHA256).Hash
+        }
+    }
+    $cycle = if ($handoff.PSObject.Properties['session_cycle_id']) { [string]$handoff.session_cycle_id } else { '' }
+    New-Item -ItemType Directory -Path (Join-Path $Context.SessionDir 'global/gate_decisions') -Force | Out-Null
+    $recordPath = Write-HumanGateDecision -Context $Context -Decision $decision -ProjectRoot $Context.RepoRoot -SessionCycleId $cycle
+    try {
+        [IO.File]::WriteAllText((Resolve-FilesystemPath -Path $plan.SpecPath), $plan.Updated, [Text.UTF8Encoding]::new($false))
+    } catch {
+        try { Remove-Item -LiteralPath $recordPath -Force } finally {
+            [IO.File]::WriteAllText((Resolve-FilesystemPath -Path $plan.SpecPath), $plan.Original, [Text.UTF8Encoding]::new($false))
+        }
+        throw
+    }
+    $Context.BudgetDecisionRecordPath = $recordPath
+    $Context.BudgetTierKey = $plan.To
+    $Context.Ceiling = $Context.BudgetCeilings[$plan.To]
+    Write-Host "[HUMAN GATE] Budget tier raised: $($plan.From) -> $($plan.To)."
+}
+
 function Write-HumanGateDecision {
     # Both inputs must persist the authorization before dispatch. A merge that does
     # not complete removes premature acceptance in Invoke-HumanGateMerge. I7, item 251.
@@ -1452,7 +1527,11 @@ function Invoke-HumanGate {
             }
             
             $decisionData = [pscustomobject]$decision
-            $decisionRecordPath = Write-HumanGateDecision -Context $Context -Decision $decisionData -ProjectRoot $repoRoot -SessionCycleId $currentGateCycle -ResolveReviewRange
+            $decisionRecordPath = if ($Context.ContainsKey('BudgetDecisionRecordPath')) {
+                $Context.BudgetDecisionRecordPath
+            } else {
+                Write-HumanGateDecision -Context $Context -Decision $decisionData -ProjectRoot $repoRoot -SessionCycleId $currentGateCycle -ResolveReviewRange
+            }
             Write-Host ("`n[HUMAN GATE] Decision recorded via CLI flag: " + $GateOutcome) -ForegroundColor Green
             $trimmedGateReason = [string]$decisionData.reason
             Write-Host ("Reason: " + $trimmedGateReason) -ForegroundColor Gray
@@ -1488,7 +1567,8 @@ function Invoke-HumanGate {
                     # Only outcomes that advance the pipeline bypass the gate.
                     # "rejected" and "abandoned" require a fresh human decision on the reworked item.
                     $advancingOutcomes = @("accepted", "redirected")
-                    if ($advancingOutcomes -contains $latestDecision.outcome) {
+                    if ($advancingOutcomes -contains $latestDecision.outcome -and
+                        (Test-HumanGateDecisionApplies -Decision $latestDecision -Handoff $handoff)) {
                         # Scope the bypass to the current cycle: an advancing decision
                         # only counts as "already passed" if it was recorded in the same
                         # cycle as this handoff. A stale accept from a prior cycle (e.g. a

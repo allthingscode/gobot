@@ -30,7 +30,7 @@ $script:WEDGE_RECOVERY_BY_CODE = @{
     invalid_json = @{ Recover = $false; Text = "Fix the handoff JSON syntax or restore the schema file, then rerun:" }
     invalid_transition = @{ Recover = $false; Text = "Correct source_phase and target_phase to an allowed pipeline transition, then rerun:" }
     invalid_budget_tier = @{ Recover = $false; Text = "Set budget_tier to one of: low, medium, high, extended; then rerun:" }
-    budget_tier_mismatch = @{ Recover = $false; Text = "Make the handoff budget_tier match the spec frontmatter, then rerun:" }
+    budget_tier_mismatch = @{ Recover = $false; Text = "For a human raise, follow sops/orchestrator.md Grooming Gate (-BudgetTier); otherwise have the specialist regenerate the handoff from the correct spec, then rerun:" }
     missing_artifact = @{ Recover = $false; Text = "Create the missing artifact or correct the handoff artifact path, then rerun:" }
 }
 

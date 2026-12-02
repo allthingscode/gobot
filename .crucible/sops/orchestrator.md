@@ -58,10 +58,12 @@ If a handoff's `target_phase` is not in the list above for that `source_phase`, 
 The [Specialist Workspace SOP](specialist-workspace.md) owns file-tool paths and inherited working directories. Supply resolved task paths in the dispatch facts, and pass `-ProjectRoot` to every Crucible script.
 
 ### Mandatory Human Gates
-These transitions always fire a gate that blocks the loop. They are not conditional.
+The research, deployment and circuit breaker transitions always fire a gate that
+blocks the loop. A grooming tier raise also requires an explicit human decision.
 
 | Transition | Gate Type | What You Do |
 |---|---|---|
+| Grooming acceptance with a tier raise | **[Grooming Gate](#grooming-gate-human-budget-raise)** | Ask the human about the tier raise and record an accepted decision using the gate option below. |
 | research -> grooming | **Research Gate** | Present findings verbatim. Wait for human approval on each action. |
 | deployment -> (next cycle) | **Human Gate** | Present outcome menu and its clean status. Wait for a numbered choice and any required reason. Session ends. |
 | Any circuit breaker | **Circuit Breaker Gate** | Present blocker. Wait for human direction. Do not resolve autonomously. |
@@ -190,6 +192,36 @@ go to Failure Protocol; their absence alone does not authorize an unconditional 
 ---
 
 ## Gate Protocol
+
+### Grooming Gate (human budget raise)
+
+When the human accepts grooming and raises the budget tier, record that decision
+with:
+
+```powershell
+pwsh -NoProfile -File "{{crucible_root}}/powershell/crucible.ps1" -Init `
+  -TaskId {task_id} -ProjectRoot "{project_root}" -GateOutcome accepted `
+  -GateReason "<why more capacity is needed>" -BudgetTier <low|medium|high|extended>
+```
+
+Start with the spec and handoff at the groomer's tier. The command updates the
+spec frontmatter and records both tiers in the human gate decision; leave the
+groomer's handoff JSON untouched. Only a higher tier is allowed, and only with
+an accepted grooming decision. Other outcomes, gates, equal tiers and lower
+tiers are refused without changes. If the spec was edited before recording the
+decision, restore its original tier first, then use this option.
+
+The raise is persisted before the human gate action, transition resolution and
+next specialist dispatch. If a later step exits non-zero, the recorded raise and
+spec tier remain in place. Fix that failure, then rerun plain `-Init`:
+
+```powershell
+pwsh -NoProfile -File "{{crucible_root}}/powershell/crucible.ps1" -Init `
+  -TaskId {task_id} -ProjectRoot "{project_root}"
+```
+
+Omit `-BudgetTier`, `-GateOutcome` and `-GateReason`. The existing record authorizes
+the raised tier; do not restore the old spec tier or repeat the raise.
 
 ### Research Gate (Researcher -> Groomer)
 

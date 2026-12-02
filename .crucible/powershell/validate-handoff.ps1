@@ -255,7 +255,8 @@ if (-not [string]::IsNullOrWhiteSpace($handoffBudgetTier) -and -not (Test-Budget
 if (-not [string]::IsNullOrWhiteSpace($taskId) -and -not [string]::IsNullOrWhiteSpace($handoffBudgetTier)) {
     $specBudget = Get-SpecBudgetTier -Task $taskId -ProjectRoot $resolvedProjectRoot -IncludePath
     $specBudgetTier = [string]$specBudget.Tier
-    if (-not [string]::IsNullOrWhiteSpace($specBudgetTier) -and $specBudgetTier -ne $handoffBudgetTier) {
+    if (-not [string]::IsNullOrWhiteSpace($specBudgetTier) -and $specBudgetTier -ne $handoffBudgetTier -and
+        -not (Test-RecordedGroomingBudgetRaise -Handoff $handoff -HandoffFile $HandoffFile -SpecTier $specBudgetTier -ProjectRoot $resolvedProjectRoot)) {
         Write-ValidationResult -Ok $false `
             -ReasonCode "budget_tier_mismatch" `
             -Message ("budget_tier mismatch: handoff=" + $handoffBudgetTier + ", spec=" + $specBudgetTier) `

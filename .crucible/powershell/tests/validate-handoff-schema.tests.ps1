@@ -11,7 +11,7 @@ $pwshCmd = Get-PwshCommand
 $results = @()
 
 function Invoke-ValidatorOn {
-    param([Parameter(Mandatory = $true)][hashtable]$Overrides)
+    param([Parameter(Mandatory = $true)][hashtable]$Overrides, [string]$BudgetCase = '')
     $h = [ordered]@{
         task_id                  = "C-997"
         source_phase             = "grooming"
@@ -34,6 +34,42 @@ function Invoke-ValidatorOn {
     try {
         $hf = Join-Path $root "handoff.json"
         $h | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $hf -Encoding UTF8
+        if ($BudgetCase) {
+            $specDir = Join-Path $root '.crucible/backlog/chores/active'
+            $gateDir = Join-Path $root '.crucible/session/global/gate_decisions'
+            New-Item -ItemType Directory -Path $specDir, $gateDir -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $REPO_ROOT 'templates/project/.crucible/config.yaml') `
+                -Destination (Join-Path $root '.crucible/config.yaml')
+            $specTier = if ($BudgetCase -eq 'lowering') { 'low' } else { 'high' }
+            "---`nitem_id: C-997`nbudget_tier: $specTier`n---`n" |
+                Set-Content -LiteralPath (Join-Path $specDir 'C-997_Budget.md') -Encoding UTF8
+            $record = @{
+                task_id = 'C-997'; outcome = 'accepted'; session_cycle_id = 'initial'
+                source_phase = 'grooming'; target_phase = $h.target_phase
+                budget_raise = @{
+                    from = $h.budget_tier; to = $specTier
+                    handoff_sha256 = (Get-FileHash -LiteralPath $hf -Algorithm SHA256).Hash
+                }
+            }
+            switch ($BudgetCase) {
+                'wrong task' { $record.task_id = 'C-996' }
+                'wrong cycle' { $record.session_cycle_id = 'old' }
+                'wrong gate' { $record.source_phase = 'deployment' }
+                'wrong target' { $record.target_phase = 'research' }
+                'rejected' { $record.outcome = 'rejected' }
+                'wrong from' { $record.budget_raise.from = 'medium' }
+                'wrong to' { $record.budget_raise.to = 'extended' }
+                'changed handoff' { $record.budget_raise.handoff_sha256 = 'stale' }
+                'missing endpoints' { $record.budget_raise.Remove('from') }
+            }
+            if ($BudgetCase -ne 'no record') {
+                $record | ConvertTo-Json -Depth 8 |
+                    Set-Content -LiteralPath (Join-Path $gateDir 'C-997-decision.json') -Encoding UTF8
+            }
+            if ($BudgetCase -eq 'malformed') {
+                '{' | Set-Content -LiteralPath (Join-Path $gateDir 'C-997-decision.json') -Encoding UTF8
+            }
+        }
         Push-Location $root
         try {
             $out = Invoke-ExternalCommand -AsLines { & $pwshCmd -NoProfile -ExecutionPolicy Bypass -File $validateScript -HandoffFile $hf 2>&1 }
@@ -73,6 +109,26 @@ $results += Run-Test "a type error is reported without noise from rules the hand
     Assert-Result "invalid-exit" ($r.Code -eq 1) ("expected exit 1, got " + $r.Code + ". Output: " + $r.Out)
     Assert-Result "names-field" ($r.Out -match '/file_affinity') ("expected /file_affinity to be named. Output: " + $r.Out)
     Assert-Result "no-not-noise" (-not ($r.Out -match 'reviewer_checks_passed|human_decisions')) ("a forbidden field that is absent must not be reported. Output: " + $r.Out)
+}
+
+foreach ($case in @('authorized', 'no record', 'wrong task', 'wrong cycle', 'wrong gate', 'wrong target', 'rejected',
+    'wrong from', 'wrong to', 'changed handoff', 'missing endpoints', 'malformed', 'lowering')) {
+    $results += Run-Test "budget mismatch authorization: $case" {
+        $overrides = @{ source_phase = 'grooming'; target_phase = 'implementation'; file_affinity = @('README.md') }
+        if ($case -eq 'lowering') { $overrides.budget_tier = 'medium' }
+        $r = Invoke-ValidatorOn -Overrides $overrides -BudgetCase $case
+        $expected = if ($case -eq 'authorized') { 0 } else { 1 }
+        Assert-Result 'authorization controls mismatch' ($r.Code -eq $expected) $r.Out
+        if ($expected -eq 1) {
+            Assert-Result 'unapproved mismatch stays a validation failure' ($r.Out -match 'budget_tier_mismatch') $r.Out
+        }
+    }
+}
+
+$results += Run-Test 'a recorded raise cannot authorize a non-grooming handoff' {
+    $r = Invoke-ValidatorOn -Overrides @{ source_phase = 'research'; target_phase = 'grooming'
+        human_decisions = @{ approved = @('Proceed'); deferred = @(); rejected = @() } } -BudgetCase authorized
+    Assert-Result 'non-grooming mismatch refused' ($r.Code -eq 1 -and $r.Out -match 'budget_tier_mismatch') $r.Out
 }
 
 $passed = @($results | Where-Object { $_ }).Count

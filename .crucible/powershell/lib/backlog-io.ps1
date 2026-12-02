@@ -270,6 +270,36 @@ function Get-SpecBudgetTier {
     return $tier
 }
 
+function Test-RecordedGroomingBudgetRaise {
+    param($Handoff, [string]$HandoffFile, [string]$SpecTier, [string]$ProjectRoot)
+    if ($Handoff.source_phase -ne 'grooming') { return $false }
+    $tiers = @(Get-BudgetTierList)
+    $from = ([string]$Handoff.budget_tier).ToLowerInvariant()
+    $SpecTier = $SpecTier.ToLowerInvariant()
+    if ($tiers -cnotcontains $from -or $tiers -cnotcontains $SpecTier -or
+        [array]::IndexOf($tiers, $SpecTier) -le [array]::IndexOf($tiers, $from)) { return $false }
+    $sessionRoot = Get-ConfiguredPath -Key "session" -ProjectRoot $ProjectRoot
+    $gateDir = Join-Path $sessionRoot 'global/gate_decisions'
+    if (-not (Test-Path -LiteralPath $gateDir)) { return $false }
+    $hash = (Get-FileHash -LiteralPath $HandoffFile -Algorithm SHA256).Hash
+    $cycle = if ($Handoff.PSObject.Properties['session_cycle_id']) { [string]$Handoff.session_cycle_id } else { '' }
+    foreach ($file in @(Get-ChildItem -LiteralPath $gateDir -Filter ($Handoff.task_id + '-*.json') -File)) {
+        try {
+            $record = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
+            $raise = $record['budget_raise']
+            if ($null -ne $raise -and $record['task_id'] -ceq $Handoff.task_id -and
+                $record['outcome'] -ceq 'accepted' -and $record['session_cycle_id'] -ceq $cycle -and
+                $record['source_phase'] -ceq 'grooming' -and $record['target_phase'] -ceq $Handoff.target_phase -and
+                ([string]$raise['from']).ToLowerInvariant() -ceq $from -and
+                ([string]$raise['to']).ToLowerInvariant() -ceq $SpecTier -and
+                $raise['handoff_sha256'] -ceq $hash) { return $true }
+        } catch {
+            # Unreadable or incomplete records do not authorize a mismatch.
+        }
+    }
+    return $false
+}
+
 function Get-SpecIdentity {
     param([Parameter(Mandatory = $true)][string]$SpecPath, [switch]$RequireFrontmatter, [string]$DefaultPriority = "", [switch]$Validate)
     $values = @{}

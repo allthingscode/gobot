@@ -581,7 +581,8 @@ function Complete-CrucibleSourceSession {
                                 try {
                                     $latestDecision = Get-Content $decisions[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
                                     $advancingOutcomes = @("accepted", "redirected")
-                                    if ($advancingOutcomes -contains $latestDecision.outcome) {
+                                    if ($advancingOutcomes -contains $latestDecision.outcome -and
+                                        (Test-HumanGateDecisionApplies -Decision $latestDecision -Handoff $handoff)) {
                                         $gateAlreadyPassed = $true
                                     }
                                 } catch {}
@@ -668,7 +669,8 @@ function Complete-CrucibleSourceSession {
                                 try {
                                     $latestDecision = Get-Content $decisions[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
                                     $advancingOutcomes = @("accepted", "redirected")
-                                    if ($advancingOutcomes -contains $latestDecision.outcome) {
+                                    if ($advancingOutcomes -contains $latestDecision.outcome -and
+                                        (Test-HumanGateDecisionApplies -Decision $latestDecision -Handoff $handoff)) {
                                         $gateAlreadyPassed = $true
                                     }
                                 } catch {
@@ -1394,7 +1396,8 @@ function Test-CompletionArtifactGate {
                                     try {
                                         $latestDecision = Get-Content $decisions[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
                                         $advancingOutcomes = @("accepted", "redirected")
-                                        if ($advancingOutcomes -contains $latestDecision.outcome) {
+                                        if ($advancingOutcomes -contains $latestDecision.outcome -and
+                                            (Test-HumanGateDecisionApplies -Decision $latestDecision -Handoff $handoff)) {
                                             $gatePassed = $true
                                         }
                                     } catch {
@@ -1799,7 +1802,8 @@ function Resolve-CrucibleTransition {
                             try {
                                 $latestDecision = Get-Content $decisions[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
                                 $advancingOutcomes = @("accepted", "redirected")
-                                if ($advancingOutcomes -contains $latestDecision.outcome) {
+                                if ($advancingOutcomes -contains $latestDecision.outcome -and
+                                    (Test-HumanGateDecisionApplies -Decision $latestDecision -Handoff $handoff)) {
                                     $gateAlreadyPassed = $true
                                 }
                             } catch {}

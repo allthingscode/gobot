@@ -359,6 +359,16 @@ function Read-CrucibleHandoffContext {
         }
     }
 
+    if ($tierKey -and $handoff.PSObject.Properties['source_phase'] -and
+        $handoff.source_phase -eq 'grooming' -and $Context.ContainsKey('RepoRoot')) {
+        $specTier = Get-SpecBudgetTier -Task $handoff.task_id -ProjectRoot $Context.RepoRoot
+        if ($specTier -and $specTier -ne $tierKey -and
+            (Test-RecordedGroomingBudgetRaise -Handoff $handoff -HandoffFile $handoffFile -SpecTier $specTier -ProjectRoot $Context.RepoRoot)) {
+            $tierKey = $specTier
+            $ceiling = $budgetCeilings[$tierKey]
+        }
+    }
+
     # Server-side handoff count - agent-reported values cannot be trusted for circuit breakers (Fix 2)
     # A line that will not parse is a session_end this scan may never see, so the result is a
     # lower bound rather than a count, and the override below can fail to fire. Carry the miss

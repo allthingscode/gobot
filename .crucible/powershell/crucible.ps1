@@ -81,6 +81,9 @@ param (
     [string]$GateReason = "",
 
     [Parameter(Mandatory=$false)]
+    [string]$BudgetTier = "",
+
+    [Parameter(Mandatory=$false)]
     [switch]$Recover,
 
     [Parameter(Mandatory=$false)]
@@ -156,6 +159,13 @@ try {
 }
 $crucibleRoot = Get-CrucibleRoot -ProjectRoot $ProjectRoot
 Push-Location $REPO_ROOT
+
+if ($PSBoundParameters.ContainsKey('BudgetTier') -and
+    (-not $Init -or [string]::IsNullOrWhiteSpace($TaskId) -or
+     $GateOutcome -ne 'accepted' -or $Doctor -or $NewHandoff -or $Health -or
+     $Cleanup -or $Status -or $Rewind)) {
+    throw '-BudgetTier requires -Init -TaskId and -GateOutcome accepted at the grooming gate.'
+}
 
 # Display a one-line Crucible version banner from the project's installed config,
 # if version metadata is present. Silent on $Quiet or when config is missing/unstamped.
@@ -298,7 +308,20 @@ $promptText = ""
 
 # Refuse unrecordable decisions before any pipeline writes.
 $bootstrapSelectionTime = $null
+$budgetRaise = $null
+if ($PSBoundParameters.ContainsKey('BudgetTier')) {
+    $bootstrapSelectionTime = [datetime]::Now
+    $gateHandoff = Get-InputHandoffForGateCheck -TaskId $TaskId -HandoffDir $HANDOFF_DIR -SessionDir $sessionDir -BacklogDir $backlogDir -RepoRoot $REPO_ROOT -BootstrapTime $bootstrapSelectionTime
+    $budgetRaise = Get-GroomingBudgetRaisePlan -Handoff $gateHandoff -BudgetTier $BudgetTier -ProjectRoot $REPO_ROOT
+    if ($gateHandoff.target_phase -eq 'done' -and
+        -not (Test-PendingHumanGate -Handoff $gateHandoff -HandoffDir $HANDOFF_DIR -GateOutcome $GateOutcome)) {
+        [Console]::Error.WriteLine('Error: No gate is pending for handoff grooming -> done; -BudgetTier cannot be recorded there.')
+        exit 1
+    }
+    Assert-GateReason -Reason $GateReason
+}
 if ($Init -and -not [string]::IsNullOrEmpty($TaskId) -and
+    $null -eq $budgetRaise -and
     ($PSBoundParameters.ContainsKey('GateOutcome') -or $PSBoundParameters.ContainsKey('GateReason'))) {
     $bootstrapSelectionTime = [datetime]::Now
     $gateHandoff = Get-InputHandoffForGateCheck -TaskId $TaskId -HandoffDir $HANDOFF_DIR -SessionDir $sessionDir -BacklogDir $backlogDir -RepoRoot $REPO_ROOT -BootstrapTime $bootstrapSelectionTime
@@ -355,6 +378,7 @@ $crucibleContext = @{
     GateOutcome = $GateOutcome
     GateRedirectTarget = $GateRedirectTarget
     GateReason = $GateReason
+    BudgetRaise = $budgetRaise
     BudgetCeilings = $null
     Ceiling = $null
     Handoff = $null
@@ -482,6 +506,12 @@ $handoffFile = $latestHandoff.FullName
 $handoffRaw = Get-Content $handoffFile -Raw -Encoding UTF8
 
 Invoke-HandoffPreflightValidation -Context $crucibleContext
+if ($null -ne $budgetRaise) {
+    # Check the requested ceiling now; persist acceptance only after the other
+    # runtime and integrity gates have passed.
+    $crucibleContext.BudgetTierKey = $budgetRaise.To
+    $crucibleContext.Ceiling = $crucibleContext.BudgetCeilings[$budgetRaise.To]
+}
 $latestHandoff = $crucibleContext.LatestHandoff
 $handoff = $crucibleContext.Handoff
 $relativeHandoffPath = $crucibleContext.RelativeHandoffPath
@@ -544,6 +574,9 @@ Invoke-CircuitBreakerGates -Context $crucibleContext
 # so acceptance cannot bypass them. Item 182.
 Invoke-RepositoryIntegrityGates -Context $crucibleContext
 
+if ($null -ne $budgetRaise) {
+    Invoke-GroomingBudgetRaise -Context $crucibleContext
+}
 Invoke-HumanGate -Context $crucibleContext
 
 $transitionDecision = Resolve-CrucibleTransition -Context $crucibleContext

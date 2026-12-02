@@ -375,6 +375,8 @@ verification:
 
 Crucible sets `CRUCIBLE_SCRATCH_DIR` to the absolute path of `.crucible-scratch` inside the task worktree for configured checks, the pre-push preflight hook, and specialists. Put disposable caches and generated check output there. It belongs to Crucible, is per task, and is removed with the worktree; do not store work that needs to be kept there. The repository's common Git `info/exclude` ignores this name in every checkout.
 
+Go's VCS stamping does not recognise a linked worktree: Go treats only a `.git` directory as a repository root and skips a worktree's `.git` file. A Go binary built inside a Crucible task worktree therefore records the adopter checkout's revision and dirtiness in `vcs.revision` and `vcs.modified`, or no VCS data at all when the worktree sits outside the checkout. Moving the task workspaces does not change this. Go adopters that need a build identity should stamp it with `-ldflags` (for example `-X main.commitHash=<rev>`) and build with `-buildvcs=false`.
+
 A task with no implementation worktree, such as research, runs the configured checks with `run-isolated-checks.ps1 -Commit <rev>`. The commands run in a temporary detached worktree at that commit under `.crucible/.agent-workspaces/`, which is removed afterwards whether the checks pass or fail, so files they write never reach the main checkout. Each command's exit code is printed. The pre-push hook does not run in this mode.
 
 `install-hooks.ps1` warns when the project tracks a directory holding a `pre-commit`, `commit-msg`, or `pre-push` file that `project_dir` does not name.
