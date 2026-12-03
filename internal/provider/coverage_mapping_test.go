@@ -52,7 +52,7 @@ func TestGeminiProvider_MessagesToContentsCoversParts(t *testing.T) {
 	t.Parallel()
 
 	p := NewGeminiProvider(&genai.Client{})
-	text := "hello"
+	text := "example message"
 	toolName := "search"
 	toolID := "call-1"
 	contents := p.messagesToContents([]agentctx.StrategicMessage{

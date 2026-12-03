@@ -1,37 +1,5 @@
 [
   {
-    "path": "internal/app/app.go",
-    "function": "runInitializedAgentLoopWithReady",
-    "linter": "gocognit",
-    "reason": "Coordinates startup readiness, agent lifecycle, and shutdown outcomes in one flow.",
-    "decided": "2026-12-02",
-    "pending_removal": "C-405"
-  },
-  {
-    "path": "internal/app/app_setup.go",
-    "function": "SetupHooks",
-    "linter": "cyclop",
-    "reason": "Connects policy and feature approval hooks with their startup dependencies.",
-    "decided": "2026-12-02",
-    "pending_removal": "C-405"
-  },
-  {
-    "path": "internal/app/app_setup.go",
-    "function": "SetupHooks",
-    "linter": "gocognit",
-    "reason": "Connects policy and feature approval hooks with their startup dependencies.",
-    "decided": "2026-12-02",
-    "pending_removal": "C-405"
-  },
-  {
-    "path": "internal/app/runner_tools.go",
-    "function": "(*AgentRunner).runToolWithHooks",
-    "linter": "cyclop",
-    "reason": "Coordinates tool execution and hooks while preserving draft authorization context.",
-    "decided": "2026-12-02",
-    "pending_removal": "C-405"
-  },
-  {
     "path": "internal/memory/vector/hybrid.go",
     "function": "applyMMR",
     "linter": "cyclop",
@@ -44,30 +12,6 @@
     "linter": "gocognit",
     "reason": "The maximal marginal relevance selection algorithm uses nested scoring loops and checks.",
     "decided": "2026-12-02"
-  },
-  {
-    "path": "internal/provider/factory.go",
-    "function": "(*Factory).InitAll",
-    "linter": "cyclop",
-    "reason": "Registers and initializes the configured provider families in sequence.",
-    "decided": "2026-12-02",
-    "pending_removal": "C-405"
-  },
-  {
-    "path": "internal/provider/factory.go",
-    "function": "(*Factory).InitAll",
-    "linter": "gocognit",
-    "reason": "Registers and initializes the configured provider families in sequence.",
-    "decided": "2026-12-02",
-    "pending_removal": "C-405"
-  },
-  {
-    "path": "internal/provider/routing.go",
-    "function": "(*RoutingProvider).Chat",
-    "linter": "cyclop",
-    "reason": "Classifies requests and chooses executor or manager routing and escalation.",
-    "decided": "2026-12-02",
-    "pending_removal": "C-405"
   },
   {
     "path": "internal/sandbox/executor_windows.go",

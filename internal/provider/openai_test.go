@@ -104,7 +104,7 @@ func TestOpenAIProvider_Chat_Success(t *testing.T) {
 	defer ts.Close()
 
 	p := NewOpenAIProvider("test-key", ts.URL)
-	str := "hello" //nolint:goconst // test fixture
+	str := "openai request"
 	req := ChatRequest{
 		Model:             "gpt-6.1-sol",
 		SystemInstruction: "system prompt",

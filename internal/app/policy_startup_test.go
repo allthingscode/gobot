@@ -18,6 +18,31 @@ import (
 
 const invalidPolicyState = "invalid"
 
+func TestAuthorizePreToolPreservesHookResultAndError(t *testing.T) {
+	t.Parallel()
+	denied := errors.New("policy denied")
+	for _, tc := range []struct {
+		name   string
+		result string
+		err    error
+	}{
+		{name: "override", result: "approved response"},
+		{name: "denial", err: denied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			hooks := &agent.Hooks{}
+			hooks.RegisterPreTool(func(context.Context, string, string, map[string]any) (string, error) {
+				return tc.result, tc.err
+			})
+			got, err := authorizePreTool(context.Background(), "cli:test", "ordinary", nil, &AgentRunner{}, &config.Config{}, nil, nil, hooks)
+			if got != tc.result || !errors.Is(err, tc.err) {
+				t.Fatalf("got %q, %v; want %q, %v", got, err, tc.result, tc.err)
+			}
+		})
+	}
+}
+
 //nolint:gocognit // Path-state matrix verifies failure atomicity and independent policy/HITL enforcement.
 func TestSetupHooksPolicyPaths(t *testing.T) {
 	t.Parallel()

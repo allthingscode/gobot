@@ -162,7 +162,6 @@ func runInitializedAgentLoop(ctx context.Context, cfg *config.Config, stack *Age
 	return runInitializedAgentLoopWithReady(ctx, cfg, stack, otelProvider, hub, tracer, tmgr, startupStart, api, nil)
 }
 
-//nolint:gocognit // coordinates the existing startup and shutdown lifecycle
 func runInitializedAgentLoopWithReady(ctx context.Context, cfg *config.Config, stack *AgentStack, otelProvider *observability.Provider, hub *dashboard.Hub, tracer *observability.DispatchTracer, tmgr *reporter.TemplateManager, startupStart time.Time, api *TgAPI, ready func(context.Context, *agent.SessionManager, *agent.SessionManager)) (runErr error) {
 	var wg sync.WaitGroup
 	// Derive a cancellable context so a critical subsystem failure can trigger
@@ -197,41 +196,44 @@ func runInitializedAgentLoopWithReady(ctx context.Context, cfg *config.Config, s
 
 	handler := &DispatchHandler{Mgr: mgr, Memory: stack.MemStore, Hitl: hitl}
 	owned = SetupConsolidator(ctx, cfg, stack, mgr, handler, otelProvider, tracer)
-	return func() error {
+	return runAgentServices(ctx, cancel, cfg, stack, store, api, handler, reminders, hub, tracer, tmgr, startupStart, &wg, startErr, readiness, mgr, &cronMgr, ready)
 
-		gateHandler := SetupGateHandler(store, handler)
-		ReconcileAuthorizedFromAllowFrom(cfg, store)
-		reminders.start(ctx, startErr)
-		if cfg.Gateway.Enabled {
-			StartGateway(ctx, cfg, store, stack.MemStore, gateHandler, hub, &wg, startErr, readiness)
+}
+
+func runAgentServices(ctx context.Context, cancel context.CancelFunc, cfg *config.Config, stack *AgentStack, store agent.CheckpointStore, api *TgAPI, handler *DispatchHandler, reminders *reminderRuntime, hub *dashboard.Hub, tracer *observability.DispatchTracer, tmgr *reporter.TemplateManager, startupStart time.Time, wg *sync.WaitGroup, startErr chan error, readiness *Readiness, mgr *agent.SessionManager, cronMgr **agent.SessionManager, ready func(context.Context, *agent.SessionManager, *agent.SessionManager)) error {
+
+	gateHandler := SetupGateHandler(store, handler)
+	ReconcileAuthorizedFromAllowFrom(cfg, store)
+	reminders.start(ctx, startErr)
+	if cfg.Gateway.Enabled {
+		StartGateway(ctx, cfg, store, stack.MemStore, gateHandler, hub, wg, startErr, readiness)
+	}
+
+	sseAddr := ""
+	if cfg.Gateway.WebAddr != "" && hub != nil {
+		var err error
+		sseAddr, err = StartDashboard(ctx, cfg.Gateway.WebAddr, cfg.Gateway.AuthToken, hub, wg, startErr)
+		if err != nil {
+			return waitForShutdown(ctx, cancel, wg, startErr, readiness)
 		}
+	}
 
-		sseAddr := ""
-		if cfg.Gateway.WebAddr != "" && hub != nil {
-			var err error
-			sseAddr, err = StartDashboard(ctx, cfg.Gateway.WebAddr, cfg.Gateway.AuthToken, hub, &wg, startErr)
-			if err != nil {
-				return waitForShutdown(ctx, cancel, &wg, startErr, readiness)
-			}
+	var b *bot.Bot
+	if cfg.Channels.Telegram.Enabled {
+		if api != nil {
+			b = StartTelegramBot(ctx, api, reminderTelegramHandler{Handler: gateHandler, auth: reminders.auth}, tracer, wg)
 		}
+	}
 
-		var b *bot.Bot
-		if cfg.Channels.Telegram.Enabled {
-			if api != nil {
-				b = StartTelegramBot(ctx, api, reminderTelegramHandler{Handler: gateHandler, auth: reminders.auth}, tracer, &wg)
-			}
-		}
+	publishStartupReady(ctx, cfg, readiness, startupStart, api, os.Stdout, 2*time.Second, sseAddr)
 
-		publishStartupReady(ctx, cfg, readiness, startupStart, api, os.Stdout, 2*time.Second, sseAddr)
+	*cronMgr = StartCron(ctx, cfg, stack, b, tmgr, tracer, wg)
+	StartHeartbeat(ctx, cfg, cfg.TelegramToken(), alertSenderFromAPI(api), wg)
+	if ready != nil {
+		ready(ctx, mgr, *cronMgr)
+	}
 
-		cronMgr = StartCron(ctx, cfg, stack, b, tmgr, tracer, &wg)
-		StartHeartbeat(ctx, cfg, cfg.TelegramToken(), alertSenderFromAPI(api), &wg)
-		if ready != nil {
-			ready(ctx, mgr, cronMgr)
-		}
-
-		return waitForShutdown(ctx, cancel, &wg, startErr, readiness)
-	}()
+	return waitForShutdown(ctx, cancel, wg, startErr, readiness)
 }
 
 // joinSessionCompactions bounds the total best-effort drain across runtime managers.
