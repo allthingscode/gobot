@@ -1,4 +1,3 @@
-//nolint:testpackage // tests unexported runtime helpers
 package main
 
 import (

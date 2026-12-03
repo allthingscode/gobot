@@ -1,4 +1,3 @@
-//nolint:testpackage // intentionally uses the main package
 package main
 
 import (

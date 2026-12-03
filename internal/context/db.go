@@ -244,7 +244,6 @@ func applyMigration(db *sql.DB, m migration) error {
 	}
 	// PRAGMA user_version does not accept a bound parameter; the value is a
 	// hardcoded int from the migrations list, never user input.
-	//nolint:gosec // version is a trusted constant, not user-controlled
 	if _, err := tx.ExecContext(stdctx.Background(), fmt.Sprintf("PRAGMA user_version = %d", m.version)); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("stamp user_version: %w", err)

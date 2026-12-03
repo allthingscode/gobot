@@ -45,7 +45,7 @@ func TestValidateReplySource(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // inspects requests and outcome cases.
+//nolint:gocognit // inspects requests and outcome cases.
 func TestCreateReplyDraft(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

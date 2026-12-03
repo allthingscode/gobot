@@ -75,7 +75,7 @@ func TestRegistry_ListSorted(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Keep cross-owner setup and provider identity assertions together.
+//nolint:gocognit // Keep cross-owner setup and provider identity assertions together.
 func TestRegistry_IndependentOwners(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

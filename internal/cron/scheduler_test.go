@@ -280,7 +280,7 @@ func TestSchedulerPoll_FailureAlert(t *testing.T) {
 		t.Fatalf("want 1 alert, got %d", len(dispatcher.alerts))
 	}
 	alert := dispatcher.alerts[0]
-	if alert.Channel != "telegram" { //nolint:goconst // test fixture
+	if alert.Channel != "telegram" {
 		t.Errorf("alert channel: want telegram, got %q", alert.Channel)
 	}
 	if alert.To != "telegram:999" {
@@ -343,7 +343,6 @@ func TestSchedulerPoll_JobTimeout(t *testing.T) {
 	}
 }
 
-//nolint:cyclop,funlen // test complexity justified by clock scenario coverage
 func TestScheduler_FakeClock(t *testing.T) {
 	t.Parallel()
 	const eventuallyTimeout = 30 * time.Second
@@ -492,7 +491,6 @@ func TestSchedulerReloadObservability(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // contract test covers reload merge, malformed skip, and freshness marker behavior
 func TestSchedulerReloadModularJobsLoadsValidJobsAndPreservesState(t *testing.T) {
 	t.Parallel()
 	tmpDir := t.TempDir()

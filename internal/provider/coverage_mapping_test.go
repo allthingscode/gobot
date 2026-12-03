@@ -126,7 +126,6 @@ func TestGeminiProvider_BuildConfigFixesNestedSchemaTypes(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // Covers several internal OpenAI mapping branches without network calls.
 func TestOpenAIProvider_InternalMappings(t *testing.T) {
 	t.Parallel()
 
@@ -192,7 +191,6 @@ func TestOpenAIProvider_SendRequestHeaders(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // Covers several internal Anthropic mapping branches without network calls.
 func TestAnthropicProvider_InternalMappings(t *testing.T) {
 	t.Parallel()
 

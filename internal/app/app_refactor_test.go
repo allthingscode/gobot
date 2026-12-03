@@ -251,7 +251,7 @@ func TestReadTextFileTool_App(t *testing.T) {
 
 func TestExtractText_App(t *testing.T) {
 	t.Parallel()
-	s := "test" //nolint:goconst // recurring test string in isolated test logic
+	s := "test"
 	msg1 := agentctx.StrategicMessage{Content: &agentctx.MessageContent{Str: &s}}
 	if ExtractText(msg1) != "test" {
 		t.Errorf("expected 'test', got %q", ExtractText(msg1))

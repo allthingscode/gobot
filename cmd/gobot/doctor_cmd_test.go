@@ -1,4 +1,4 @@
-//nolint:testpackage,paralleltest // tests unexported command wiring and package-level hooks
+//nolint:paralleltest // tests unexported command wiring and package-level hooks
 package main
 
 import (

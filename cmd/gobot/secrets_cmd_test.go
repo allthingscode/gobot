@@ -43,7 +43,6 @@ func TestCmdSecretsTest_Pass(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global env/config
 func TestCmdSecretsTest_FailsOnWriteError(t *testing.T) {
 	tempDir := t.TempDir()
 	storageFile := filepath.Join(tempDir, "not-a-dir")

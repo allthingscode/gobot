@@ -166,7 +166,7 @@ func setupThreadWithSnapshots(t *testing.T, m *CheckpointManager, threadID strin
 	return lastMsgs
 }
 
-func TestLoadLatest_UnknownThread(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestLoadLatest_UnknownThread(t *testing.T) {
 	t.Parallel()
 	m := newTestManager(t)
 	snap, err := m.LoadLatest(context.Background(), "no-such-thread")
@@ -178,7 +178,7 @@ func TestLoadLatest_UnknownThread(t *testing.T) { //nolint:paralleltest // modif
 	}
 }
 
-func TestLoadLatest_MultipleSnapshots(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestLoadLatest_MultipleSnapshots(t *testing.T) {
 	t.Parallel()
 	m := newTestManager(t)
 	setupThreadWithSnapshots(t, m, "t1", 2)
@@ -204,7 +204,7 @@ func TestLoadLatest_MultipleSnapshots(t *testing.T) { //nolint:paralleltest // m
 	}
 }
 
-func TestLoadLatest_RoundTrip(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestLoadLatest_RoundTrip(t *testing.T) {
 	t.Parallel()
 	m := newTestManager(t)
 	original := setupThreadWithSnapshots(t, m, "t1", 1)
@@ -226,7 +226,7 @@ func TestLoadLatest_RoundTrip(t *testing.T) { //nolint:paralleltest // modifies 
 
 // ── CompleteThread ────────────────────────────────────────────────────────────
 
-func TestCompleteThread(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestCompleteThread(t *testing.T) {
 
 	t.Run("marks thread as completed", func(t *testing.T) {
 		t.Parallel()
@@ -267,7 +267,7 @@ func TestCompleteThread(t *testing.T) { //nolint:paralleltest // modifies global
 
 // ── ListResumable ─────────────────────────────────────────────────────────────
 
-func TestListResumable_Empty(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestListResumable_Empty(t *testing.T) {
 	t.Parallel()
 	m := newTestManager(t)
 	result, err := m.ListResumable(context.Background())
@@ -279,7 +279,7 @@ func TestListResumable_Empty(t *testing.T) { //nolint:paralleltest // modifies g
 	}
 }
 
-func TestListResumable_Ordered(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestListResumable_Ordered(t *testing.T) {
 	t.Parallel()
 	m := newTestManager(t)
 	for _, id := range []string{"tA", "tB"} {
@@ -300,7 +300,7 @@ func TestListResumable_Ordered(t *testing.T) { //nolint:paralleltest // modifies
 	}
 }
 
-func TestListResumable_NoSnapshotExcluded(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestListResumable_NoSnapshotExcluded(t *testing.T) {
 	t.Parallel()
 	m := newTestManager(t)
 	if err := m.CreateThread(context.Background(), "no-snap", "model", nil); err != nil {
@@ -376,7 +376,7 @@ func TestCompleteThread_ExecError(t *testing.T) { //nolint:paralleltest // modif
 
 // ── LoadLatest error paths ────────────────────────────────────────────────────
 
-func TestLoadLatest_CorruptState(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestLoadLatest_CorruptState(t *testing.T) {
 
 	t.Run("returns error when state JSON is corrupt", func(t *testing.T) {
 		t.Parallel()
@@ -398,7 +398,7 @@ func TestLoadLatest_CorruptState(t *testing.T) { //nolint:paralleltest // modifi
 	})
 }
 
-func TestLoadLatest_CorruptMetadata(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestLoadLatest_CorruptMetadata(t *testing.T) {
 
 	t.Run("falls back to empty map when metadata JSON is corrupt", func(t *testing.T) {
 		t.Parallel()
@@ -487,7 +487,7 @@ func resetSingleton() {
 	resetCheckpointManagerInstances()
 }
 
-func TestGetCheckpointManager_Error(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestGetCheckpointManager_Error(t *testing.T) {
 
 	t.Run("returns error when storage root is not creatable", func(t *testing.T) {
 		t.Parallel()

@@ -58,8 +58,6 @@ func (s *perUserCheckpointStore) GetSessionTokens(_ context.Context, _ string) (
 
 // TestMultiUserCheckpointIsolation verifies that when a CheckpointStoreProvider is
 // configured, each userID receives its own store and thread data does not cross users.
-//
-//nolint:cyclop // test complexity justified by multi-scenario coverage
 func TestMultiUserCheckpointIsolation(t *testing.T) {
 	t.Parallel()
 

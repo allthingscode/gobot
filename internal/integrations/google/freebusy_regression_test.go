@@ -51,7 +51,7 @@ func TestOpenTimeStrictTimestamps(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Table-driven fixtures verify each interval and cap boundary.
+//nolint:gocognit // Table-driven fixtures verify each interval and cap boundary.
 func TestOpenTimeExactBoundaries(t *testing.T) {
 	t.Parallel()
 	slot := func(start, end string) OpenTimeSlot {

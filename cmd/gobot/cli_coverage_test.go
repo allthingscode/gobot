@@ -40,7 +40,6 @@ func setupTestHome(t *testing.T) string {
 	return tempDir
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdVersion(t *testing.T) {
 	cmd := cmdVersion()
 	out := bytes.NewBuffer(nil)
@@ -59,7 +58,6 @@ func TestCmdVersion(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdInitCreatesWorkspace(t *testing.T) {
 	tempDir := setupTestHome(t)
 	cmd := cmdInit()
@@ -85,7 +83,6 @@ func TestCmdInitCreatesWorkspace(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdLogsPrintsSelectedLogContent(t *testing.T) {
 	tempDir := setupTestHome(t)
 	logDir := filepath.Join(tempDir, "logs")
@@ -114,7 +111,6 @@ func TestCmdLogsPrintsSelectedLogContent(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdConfigReformatReportsSuccess(t *testing.T) {
 	tempDir := setupTestHome(t)
 	cfg := &config.Config{}
@@ -137,7 +133,6 @@ func TestCmdConfigReformatReportsSuccess(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestConfigReformatReturnsLoadErrorForInvalidConfig(t *testing.T) {
 	tempDir := setupTestHome(t)
 	configPath := filepath.Join(tempDir, ".gobot", "config.json")
@@ -159,7 +154,6 @@ func TestConfigReformatReturnsLoadErrorForInvalidConfig(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdSecretsSetAndGetRoundTrip(t *testing.T) {
 	tempDir := setupTestHome(t)
 
@@ -191,7 +185,6 @@ func TestCmdSecretsSetAndGetRoundTrip(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdCheckpointsListReportsEmptyStore(t *testing.T) {
 	tempDir := setupTestHome(t)
 	if err := os.MkdirAll(filepath.Join(tempDir, "workspace"), 0o755); err != nil {
@@ -210,7 +203,6 @@ func TestCmdCheckpointsListReportsEmptyStore(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdResumeReportsMissingCheckpoint(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -228,7 +220,6 @@ func TestCmdResumeReportsMissingCheckpoint(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdClearCheckpointIsIdempotentForMissingThread(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -246,7 +237,6 @@ func TestCmdClearCheckpointIsIdempotentForMissingThread(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdStateListReportsEmptyState(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -264,7 +254,6 @@ func TestCmdStateListReportsEmptyState(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdStateMissingWorkflowErrors(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -293,7 +282,6 @@ func TestCmdStateMissingWorkflowErrors(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdTasksRequireOAuthToken(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -350,7 +338,6 @@ func TestGoogleCommandArgumentValidation(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global env/config and cached checkpoint handles
 func TestCmdAuthorizeRejectsInvalidPairingOrChatID(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -367,7 +354,6 @@ func TestCmdAuthorizeRejectsInvalidPairingOrChatID(t *testing.T) {
 	agentctx.EvictCheckpointManagerForTest(tempDir)
 }
 
-//nolint:paralleltest // mutates global config environment
 func TestGoogleCommandsWrapConfigLoadErrors(t *testing.T) {
 	tempDir := setupTestHome(t)
 	configPath := filepath.Join(tempDir, ".gobot", "config.json")
@@ -418,7 +404,6 @@ func TestCmdSimulateRequiresPrompt(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdAuthorizeDirectChatID(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -436,7 +421,6 @@ func TestCmdAuthorizeDirectChatID(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdEmailRequiresConfiguredRecipient(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -452,7 +436,6 @@ func TestCmdEmailRequiresConfiguredRecipient(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdCalendarRequiresOAuthToken(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -467,7 +450,6 @@ func TestCmdCalendarRequiresOAuthToken(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdMemorySearchReportsEmptyResults(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -485,7 +467,6 @@ func TestCmdMemorySearchReportsEmptyResults(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdMemoryRebuildReportsIndexedCount(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)
@@ -506,7 +487,6 @@ func TestCmdMemoryRebuildReportsIndexedCount(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global state
 func TestCmdConfigValidateReturnsExitCodeErrorForInvalidConfig(t *testing.T) {
 	tempDir := setupTestHome(t)
 	configPath := filepath.Join(tempDir, ".gobot", "config.json")

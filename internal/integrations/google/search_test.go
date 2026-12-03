@@ -135,7 +135,7 @@ type searchBrokenBody struct{ err error }
 func (b searchBrokenBody) Read([]byte) (int, error) { return 0, b.err }
 func (searchBrokenBody) Close() error               { return nil }
 
-//nolint:gocognit,cyclop // Table exercises independent failure stages and their offline transports.
+//nolint:gocognit // Table exercises independent failure stages and their offline transports.
 func TestSearchErrorBoundary(t *testing.T) {
 	t.Parallel()
 	const key = "synthetic/key+ secret"

@@ -39,7 +39,7 @@ func (d PolicyDecision) String() string {
 	case PolicyRequireHITL:
 		return policyHITLValue
 	default:
-		return "unknown" //nolint:goconst // default sentinel value in switch
+		return "unknown"
 	}
 }
 

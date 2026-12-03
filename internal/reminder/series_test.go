@@ -45,7 +45,6 @@ func TestWeeklyTimes(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // Verifies the complete interrupted-claim and cancellation sequence.
 func TestSeriesDispatchRecoveryAndCancellation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -122,7 +121,6 @@ func TestSeriesFailureDoesNotRetryAndRollback(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // Checks migration and reopening of the same populated database.
 func TestSeriesMigrationPreservesOneTime(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -157,7 +155,7 @@ func TestSeriesMigrationPreservesOneTime(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Exercises cancellation ordering and retention over one database lifetime.
+//nolint:gocognit // Exercises cancellation ordering and retention over one database lifetime.
 func TestSeriesCancellationBeforeClaimAndRetention(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -204,7 +202,7 @@ func TestSeriesCancellationBeforeClaimAndRetention(t *testing.T) {
 	}
 }
 
-//nolint:cyclop,gocognit // Models a crash after Telegram acceptance and before the outcome commit.
+//nolint:gocognit // Models a crash after Telegram acceptance and before the outcome commit.
 func TestSeriesAcceptedSendCrashRecovery(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

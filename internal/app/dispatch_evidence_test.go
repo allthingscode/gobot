@@ -74,7 +74,7 @@ type evidenceTransport func(*http.Request) (*http.Response, error)
 
 func (f evidenceTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-//nolint:paralleltest,gocognit,cyclop,funlen // uses global telemetry, HTTP client and logger, covering the full boundary
+//nolint:paralleltest,gocognit // uses global telemetry, HTTP client and logger, covering the full boundary
 func TestApprovalAndConflictDispatchEvidence(t *testing.T) {
 	for _, scenario := range []string{evidenceGenericRejection, "calendar rejection", evidenceCalendarConflict} {
 		for _, traced := range []bool{false, true} {

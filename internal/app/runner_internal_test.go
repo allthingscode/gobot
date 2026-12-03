@@ -216,7 +216,7 @@ func (s stateCheckingTool) Execute(ctx context.Context, session, user string, ar
 	return s.run(ctx, session, user, args)
 }
 
-//nolint:cyclop,paralleltest // Checks identity, exact keys and cache behavior against one shared DB.
+//nolint:paralleltest // Checks identity, exact keys and cache behavior against one shared DB.
 func TestRunner_CallStateKeys(t *testing.T) {
 	root := t.TempDir()
 	t.Cleanup(agentctx.ResetCheckpointManagerInstancesForTest)
@@ -475,7 +475,7 @@ func TestRunner_CallStateHashFailure(t *testing.T) {
 	}
 }
 
-//nolint:cyclop,gocognit // Table covers hook order and the distinct error propagation branches.
+//nolint:gocognit // Table covers hook order and the distinct error propagation branches.
 func TestRunner_CallStateHookFlow(t *testing.T) {
 	t.Parallel()
 	const mutatedValue = "after"

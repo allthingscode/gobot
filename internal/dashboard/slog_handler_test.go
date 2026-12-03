@@ -117,7 +117,7 @@ func TestAnyCaptureHandler(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // matrix verifies each representation across binding modes and renderers
+//nolint:gocognit // matrix verifies each representation across binding modes and renderers
 func TestAnyRedaction(t *testing.T) {
 	t.Parallel()
 	for _, format := range []string{"text", "json"} {

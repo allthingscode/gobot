@@ -15,7 +15,7 @@ import (
 	"github.com/allthingscode/gobot/internal/state"
 )
 
-//nolint:gocognit,cyclop // Table matrices inspect persisted lifecycle state and failure evidence together.
+//nolint:gocognit // Table matrices inspect persisted lifecycle state and failure evidence together.
 func TestStateHook_PersistedLifecycle(t *testing.T) {
 	t.Parallel()
 	for _, success := range []bool{true, false} {
@@ -93,7 +93,7 @@ func TestStateHook_PersistedLifecycle(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Table matrices inspect persisted lifecycle state and failure evidence together.
+//nolint:gocognit // Table matrices inspect persisted lifecycle state and failure evidence together.
 func TestStateHook_StepFailureAndCrashRecovery(t *testing.T) {
 	t.Parallel()
 	for _, completedStep := range []bool{false, true} {

@@ -43,7 +43,6 @@ func TestAnthropicProvider_Models(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // test complexity justified by multi-step verification
 func TestAnthropicProvider_Chat_Success(t *testing.T) {
 	t.Parallel()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +89,7 @@ func TestAnthropicProvider_Chat_Success(t *testing.T) {
 	defer ts.Close()
 
 	p := NewAnthropicProvider("test-key", ts.URL)
-	str := "hello" //nolint:goconst // test fixture
+	str := "hello"
 	req := ChatRequest{
 		Model:             "claude-sonnet-5-5",
 		SystemInstruction: "system prompt",
@@ -120,7 +119,7 @@ func TestAnthropicProvider_Chat_Success(t *testing.T) {
 	if len(resp.Message.ToolCalls) != 1 {
 		t.Fatalf("got %d tool calls, want 1", len(resp.Message.ToolCalls))
 	}
-	if resp.Message.ToolCalls[0].Name != "my_tool" { //nolint:goconst // test fixture
+	if resp.Message.ToolCalls[0].Name != "my_tool" {
 		t.Errorf("got tool name %q, want 'my_tool'", resp.Message.ToolCalls[0].Name)
 	}
 }

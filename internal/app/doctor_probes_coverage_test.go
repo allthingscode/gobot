@@ -1,4 +1,3 @@
-//nolint:testpackage // covers package-private probe retry helper
 package app
 
 import (

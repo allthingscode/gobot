@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-//nolint:cyclop // test complexity justified by pairing flow coverage
 func TestPairingStore_Lifecycle(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()

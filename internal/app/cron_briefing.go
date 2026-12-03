@@ -90,7 +90,7 @@ func (cd *CronDispatcher) retryMorningBriefing(shutdown <-chan struct{}, p cron.
 		default:
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute) //nolint:gosec // retry goroutine must outlive the triggering request context
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		retryKey := fmt.Sprintf("%s%s:email:%s:retry%d", bot.SessionPrefixCron, morningBriefingJobID, recipient, i+1)
 
 		slog.Info("cron: retrying morning briefing", "session", retryKey, "attempt", i+1)

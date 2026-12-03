@@ -544,7 +544,7 @@ func newSQLiteDispatchHarness(t *testing.T, fixture *compactionStore, keys ...st
 	return h
 }
 
-//nolint:gocognit,cyclop // cleanup joins all work and reports each outstanding error.
+//nolint:gocognit // cleanup joins all work and reports each outstanding error.
 func (h *sqliteDispatchHarness) cleanup() {
 	failed := false
 	for _, release := range h.releases {
@@ -922,7 +922,7 @@ func TestCompactionSQLiteSaveBeforeTrigger(t *testing.T) {
 	assertCompactionLockReleased(t)
 }
 
-//nolint:paralleltest,gocognit,cyclop,funlen // synchronous failure matrix captures global slog and checks durable state separately from metadata.
+//nolint:paralleltest,gocognit // synchronous failure matrix captures global slog and checks durable state separately from metadata.
 func TestCompactionSQLitePublicationFailures(t *testing.T) {
 	oldLogger := slog.Default()
 	var logs bytes.Buffer
@@ -1176,7 +1176,6 @@ func TestCompactionEligibilitySkips(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // verifies cancellation and later durable recovery together.
 func TestDispatchAcknowledgedSaveWithCancelledContextDoesNotAccumulate(t *testing.T) {
 	t.Parallel()
 	store, mgr := sqliteCompactionFixture(t)
@@ -1212,7 +1211,7 @@ func TestDispatchAcknowledgedSaveWithCancelledContextDoesNotAccumulate(t *testin
 	}
 }
 
-//nolint:gocognit,cyclop // matrix checks metadata before model calls and after publication.
+//nolint:gocognit // matrix checks metadata before model calls and after publication.
 func TestTokenBudgetDurableBoundaries(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1283,7 +1282,6 @@ func TestTokenBudgetDurableBoundaries(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // verifies each real SQLite turn and timestamp together.
 func TestDispatchRetainedTokensSQLite(t *testing.T) {
 	t.Parallel()
 	store, mgr := sqliteCompactionFixture(t)

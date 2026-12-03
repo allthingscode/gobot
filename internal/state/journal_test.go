@@ -141,7 +141,7 @@ func TestRecoverWorkflow(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Fixture matrix verifies corruption context, causes and atomic results together.
+//nolint:gocognit // Fixture matrix verifies corruption context, causes and atomic results together.
 func TestReplay_Records(t *testing.T) {
 	t.Parallel()
 	status := `{"timestamp":"2026-10-20T12:00:00Z","operation":"status_change","payload":{"status":"running"}}`
@@ -214,7 +214,7 @@ func TestReplay_Records(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Fixture matrix checks recovery errors and unchanged state together.
+//nolint:gocognit // Fixture matrix checks recovery errors and unchanged state together.
 func TestRecoverWorkflow_Records(t *testing.T) {
 	t.Parallel()
 	prefix := "{\"timestamp\":\"2026-10-20T12:00:00Z\",\"operation\":\"status_change\",\"payload\":{\"status\":\"running\"}}\n" +

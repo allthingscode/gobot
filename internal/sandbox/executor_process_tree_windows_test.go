@@ -43,7 +43,7 @@ func TestExecutorTimeoutKillsProcessTree(t *testing.T) { //nolint:paralleltest /
 	helper.wait(t, "Run after configured timeout")
 }
 
-func TestExecutorProcessTreeStartupConsumesTimeout(t *testing.T) { //nolint:paralleltest // inherited helper env
+func TestExecutorProcessTreeStartupConsumesTimeout(t *testing.T) {
 	gate := filepath.Join(t.TempDir(), "startup")
 	t.Setenv(sandboxStartupGateEnv, gate)
 	timeoutFactory, expire := controlledTreeTimeout(t)

@@ -16,7 +16,7 @@ type dummyEmbedder struct{}
 func (d *dummyEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	vec := make([]float32, 768)
 	// Just fill with random noise for benchmark purposes
-	r := rand.New(rand.NewSource(int64(len(text)))) // nolint:gosec // benchmark noise only
+	r := rand.New(rand.NewSource(int64(len(text)))) //nolint:gosec // benchmark noise only
 	for i := range vec {
 		vec[i] = r.Float32()
 	}

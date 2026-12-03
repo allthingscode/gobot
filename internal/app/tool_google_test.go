@@ -533,7 +533,7 @@ func assertCalendarText(t *testing.T, got, exact string, want, reject []string) 
 	}
 }
 
-//nolint:paralleltest,gocognit,cyclop // swaps google.TimeoutClient; matrix checks both tracing paths against every completeness outcome.
+//nolint:paralleltest,gocognit // swaps google.TimeoutClient; matrix checks both tracing paths against every completeness outcome.
 func TestListCalendarToolCompleteness(t *testing.T) {
 	const complete = "No upcoming calendar events found."
 	cases := []struct {

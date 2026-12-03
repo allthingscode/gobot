@@ -67,7 +67,7 @@ func TestCompleteTask_Success(t *testing.T) {
 func TestUpdateTask_NoFields(t *testing.T) {
 	t.Parallel()
 	// Use the simple version from the plan: assert non-nil error from UpdateTask with a tempdir.
-	err := UpdateTask(context.Background(), t.TempDir(), "@default", "task-1", "", "", "")
+	err := UpdateTask(context.Background(), t.TempDir(), DefaultTaskListID, "task-1", "", "", "")
 	if err == nil {
 		t.Fatal("expected error when no fields provided, got nil")
 	}
@@ -102,7 +102,7 @@ func TestUpdateTask_TitleOnly(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop,funlen // Table-driven integration matrix keeps request and result assertions together.
+//nolint:gocognit // Table-driven integration matrix keeps request and result assertions together.
 func TestListTasksWithClient_Pagination(t *testing.T) {
 	t.Parallel()
 	const opaque = "next +/&=?#% token"
@@ -143,7 +143,7 @@ func TestListTasksWithClient_Pagination(t *testing.T) {
 		{name: "twenty one tasks and opaque token", list: "custom-list", pages: []string{string(firstJSON), string(lastJSON)}, tokens: []string{"", opaque}, want: wantMany},
 		{name: "empty first and intermediate", pages: []string{`{"nextPageToken":"a"}`, `{"items":[],"nextPageToken":"b"}`, oneJSON}, tokens: []string{"", "a", "b"}, want: []Task{one}},
 		{name: "filtered intermediate and omitted final fields", pages: []string{`{"items":[{"id":"one","title":"One","status":"needsAction"}],"nextPageToken":"a"}`, `{"items":[{"status":"completed"}],"nextPageToken":"b"}`, `{}`}, tokens: []string{"", "a", "b"}, want: []Task{one}},
-		{name: "single page", list: "@default", pages: []string{oneJSON}, tokens: []string{""}, want: []Task{one}},
+		{name: "single page", list: DefaultTaskListID, pages: []string{oneJSON}, tokens: []string{""}, want: []Task{one}},
 		{name: "empty result", pages: []string{`{}`}, tokens: []string{""}, want: []Task{}},
 		{name: "single token cycle", pages: []string{`{"items":[{"id":"partial"}],"nextPageToken":"same"}`, `{"nextPageToken":"same"}`}, tokens: []string{"", "same"}, cycle: true},
 		{name: "alternating cycle", pages: []string{`{"items":[{"id":"partial"}],"nextPageToken":"a"}`, `{"nextPageToken":"b"}`, `{"nextPageToken":"a"}`}, tokens: []string{"", "a", "b"}, cycle: true},
@@ -160,7 +160,7 @@ func TestListTasksWithClient_Pagination(t *testing.T) {
 			requests := 0
 			list := tc.list
 			if list == "" {
-				list = "@default" //nolint:goconst // Google API default task list identifier
+				list = DefaultTaskListID
 			}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				index := requests

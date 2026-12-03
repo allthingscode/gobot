@@ -40,7 +40,7 @@ func TestTgAPI_HandleMessage(t *testing.T) {
 
 	select {
 	case msg := <-api.generation.msgChan:
-		if msg.Text != "hello" { //nolint:goconst // Test fixture assertion.
+		if msg.Text != "hello" {
 			t.Errorf("expected text 'hello', got %q", msg.Text)
 		}
 		if msg.ChatID != 456 {

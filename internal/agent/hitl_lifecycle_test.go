@@ -75,7 +75,7 @@ func callbackDecision(t *testing.T, m *HITLManager, data string) {
 	}
 }
 
-//nolint:gocognit,cyclop // table matrices assert lifecycle outcomes and error paths together
+//nolint:gocognit // table matrices assert lifecycle outcomes and error paths together
 func TestHITLEarlyDecision(t *testing.T) {
 	t.Parallel()
 	for _, stored := range []bool{false, true} {
@@ -122,7 +122,7 @@ func TestHITLEarlyDecision(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // table matrices assert lifecycle outcomes and error paths together
+//nolint:gocognit // table matrices assert lifecycle outcomes and error paths together
 func TestHITLDeliveryRetry(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"memory", "stored", "restart", decisionOnError} {
@@ -177,7 +177,7 @@ func TestHITLDeliveryRetry(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // table matrices assert lifecycle outcomes and error paths together
+//nolint:gocognit // table matrices assert lifecycle outcomes and error paths together
 func TestHITLReconcileAndCleanup(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{hitlApproved, hitlRejected, "pending-change", "pending-callback", readErrorMode, "reconcile-error", "cancel", "timeout", pendingWriteFailure, "sending-restart", "unknown-retry", "cron", unsupportedMode} {
@@ -261,7 +261,6 @@ func TestHITLReconcileAndCleanup(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // table matrices assert lifecycle outcomes and error paths together
 func TestHITLConcurrentOwnership(t *testing.T) {
 	t.Parallel()
 	entered, release := make(chan struct{}), make(chan struct{})

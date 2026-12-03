@@ -1,4 +1,3 @@
-//nolint:testpackage // exercises unexported quickstart core helpers from the main package
 package main
 
 import (
@@ -206,7 +205,6 @@ func TestQuickstart_UnknownProvider_Errors(t *testing.T) {
 	assert.Contains(t, err.Error(), "unknown provider")
 }
 
-//nolint:paralleltest // mutates process env via t.Setenv for deterministic secret resolution
 func TestQuickstartCmd_MalformedConfig_PrintsActionableHint(t *testing.T) {
 	neutralizeSecretEnv(t)
 	home := t.TempDir()
@@ -229,7 +227,6 @@ func TestQuickstartCmd_MalformedConfig_PrintsActionableHint(t *testing.T) {
 	assert.Contains(t, out.String(), cfgPath)
 }
 
-//nolint:paralleltest // mutates process env via t.Setenv for deterministic secret resolution
 func TestQuickstartCmd_FullWiring_NonInteractive_ReportsRemaining(t *testing.T) {
 	neutralizeSecretEnv(t)
 	// realReadiness -> doctor.GetResults opens the checkpoint sqlite DB, whose handle

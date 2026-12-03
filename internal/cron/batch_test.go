@@ -363,7 +363,6 @@ Hello`
 	}
 }
 
-//nolint:cyclop // contract test checks scanning, malformed skip, and parsed fields together
 func TestLoadModularJobsScansMarkdownAndSkipsMalformedFiles(t *testing.T) {
 	t.Parallel()
 	tmpDir := t.TempDir()

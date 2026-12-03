@@ -125,7 +125,7 @@ func GetResultsWithConfigDiagnostics(cfg *config.Config, probes *Probes, configD
 	// Advisory checks print [WARN] but never block the bot from starting.
 	r := func(c Result, crit bool) Result { c.Critical = crit; return c }
 
-	checks := []Result{ //nolint:prealloc // capacity depends on resResults and conResults which require iteration to compute
+	checks := []Result{
 		r(checkStorageRoot(cfg), true),
 		r(checkWorkspace(cfg), true),
 		r(checkSecurityStore(cfg), true),

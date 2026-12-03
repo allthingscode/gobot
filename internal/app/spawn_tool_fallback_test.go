@@ -400,7 +400,7 @@ func runConfiguredFallbackTest(t *testing.T, tt configuredFallbackTestCase, defa
 	}
 }
 
-//nolint:gocognit,cyclop // Keep cross-owner setup and provider identity assertions together.
+//nolint:gocognit // Keep cross-owner setup and provider identity assertions together.
 func TestSpawnTool_IndependentFallbackOwners(t *testing.T) {
 	t.Parallel()
 	for _, owner := range []string{"owner-a", "owner-b"} {

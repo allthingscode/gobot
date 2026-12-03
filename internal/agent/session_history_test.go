@@ -72,7 +72,7 @@ func (r *saveOutcomeRunner) Run(ctx context.Context, key, user string, messages 
 	return response, updated, err
 }
 
-//nolint:gocognit,cyclop // matrix verifies response decoration and side effects together.
+//nolint:gocognit // matrix verifies response decoration and side effects together.
 func TestDispatchCheckpointSaveOutcomes(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -216,7 +216,7 @@ func (s *historyOutcomeStore) UpdateSessionTokens(context.Context, string, int, 
 	return nil
 }
 
-//nolint:gocognit,cyclop // outcome matrix checks both tracing and per-user resolution paths.
+//nolint:gocognit // outcome matrix checks both tracing and per-user resolution paths.
 func TestDispatchHistoryLoadFailures(t *testing.T) {
 	t.Parallel()
 	storageErr := errors.New("storage unavailable")
@@ -274,7 +274,7 @@ func TestDispatchHistoryLoadFailures(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // table asserts history, persistence, and degradation together.
+//nolint:gocognit // table asserts history, persistence, and degradation together.
 func TestDispatchHistoryOutcomes(t *testing.T) {
 	t.Parallel()
 	oldText := "previous conversation"
@@ -359,7 +359,6 @@ func rawHistoryRows(t *testing.T, db *sql.DB) [][]any {
 	return result
 }
 
-//nolint:cyclop // fixture setup and preservation assertions require explicit error checks.
 func TestDispatchCorruptSQLiteHistoryPreserved(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -407,7 +406,7 @@ func TestDispatchCorruptSQLiteHistoryPreserved(t *testing.T) {
 	}
 }
 
-//nolint:cyclop,gocognit // checks retention and durable metadata in the same matrix.
+//nolint:gocognit // checks retention and durable metadata in the same matrix.
 func TestDispatchRetentionReplacesTokenCache(t *testing.T) {
 	t.Parallel()
 	for _, ttl := range []bool{true, false} {

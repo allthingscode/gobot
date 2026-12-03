@@ -1,4 +1,3 @@
-//nolint:testpackage // intentionally covers unexported CLI helpers
 package main
 
 import (
@@ -71,7 +70,6 @@ func TestCmdConfigStorageRoot_PrintsResolvedRoot(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // Table exercises several log parsing/filter combinations in one fixture.
 func TestLogParsingAndFilteringHelpers(t *testing.T) {
 	t.Parallel()
 
