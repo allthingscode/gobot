@@ -186,7 +186,7 @@ func MergeResults(ftsResults []FTSResult, vecResults []chromem.Result, k int) []
 	return merged
 }
 
-// nolint:cyclop,gocognit // MMR algorithm requires nested loops and multiple checks; splitting would reduce clarity.
+//nolint:cyclop,gocognit // MMR algorithm requires nested loops and multiple checks; splitting would reduce clarity.
 func applyMMR(results []chromem.Result, lambda float32, limit int) []chromem.Result {
 	if limit >= len(results) {
 		limit = len(results)

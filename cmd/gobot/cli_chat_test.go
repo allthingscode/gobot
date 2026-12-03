@@ -1,4 +1,3 @@
-//nolint:testpackage // tests unexported chat loop helpers
 package main
 
 import (

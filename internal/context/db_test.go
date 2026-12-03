@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestOpenDB(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestOpenDB(t *testing.T) {
 	t.Run("creates directory and database", func(t *testing.T) {
 		t.Parallel()
 		tmpDir := t.TempDir()
@@ -69,7 +69,7 @@ func TestOpenDBFailsWhenWorkspaceParentIsFile(t *testing.T) {
 	}
 }
 
-func TestInitSchema(t *testing.T) { //nolint:paralleltest // modifies global environment
+func TestInitSchema(t *testing.T) {
 	t.Run("creates all required tables", func(t *testing.T) {
 		t.Parallel()
 		tmpDir := t.TempDir()

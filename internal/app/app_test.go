@@ -27,7 +27,7 @@ import (
 	"github.com/allthingscode/gobot/internal/memory"
 )
 
-//nolint:paralleltest,gocognit,cyclop // serialized all-sink matrix captures global logger and stderr
+//nolint:paralleltest,gocognit // serialized all-sink matrix captures global logger and stderr
 func TestSetupLogging_AnyAllSinks(t *testing.T) {
 	for _, format := range []string{"text", "json"} {
 		for _, withHub := range []bool{false, true} {
@@ -423,7 +423,7 @@ func TestRunAgentLoopTelegramConstruction(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // exercises complete offline startup scenarios
+//nolint:gocognit // exercises complete offline startup scenarios
 func testTelegramStartupCase(t *testing.T, tc telegramStartupCase) {
 	t.Helper()
 	cfg := &config.Config{}

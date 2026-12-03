@@ -822,7 +822,7 @@ const (
 	calendarTestCancel   = "cancel"
 )
 
-//nolint:gocognit,cyclop // Offline pagination matrix keeps request invariants beside response assertions.
+//nolint:gocognit // Offline pagination matrix keeps request invariants beside response assertions.
 func TestCalendarPagination(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -903,7 +903,7 @@ func TestCalendarPagination(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Offline enumeration matrix checks request sequence and global selection together.
+//nolint:gocognit // Offline enumeration matrix checks request sequence and global selection together.
 func TestCalendarListPagination(t *testing.T) {
 	t.Parallel()
 	for _, empty := range []bool{false, true} {
@@ -964,7 +964,7 @@ func TestCalendarListPagination(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Failure matrix verifies transport sequencing and partial-result policy together.
+//nolint:gocognit // Failure matrix verifies transport sequencing and partial-result policy together.
 func TestCalendarLaterPageFailures(t *testing.T) {
 	t.Parallel()
 	for _, endpoint := range []string{"list", "events"} {
@@ -1043,7 +1043,7 @@ func TestCalendarLaterPageFailures(t *testing.T) {
 
 const calendarTestListEndpoint = "list"
 
-//nolint:gocognit,cyclop // Cycle matrix covers both endpoints with a self-terminating fixture.
+//nolint:gocognit // Cycle matrix covers both endpoints with a self-terminating fixture.
 func TestCalendarRepeatedContinuationToken(t *testing.T) {
 	t.Parallel()
 	const hardStop = 8
@@ -1169,7 +1169,7 @@ func completenessServer(t *testing.T, behaviors []string, cancel context.CancelF
 	}))
 }
 
-//nolint:gocognit,cyclop // One matrix keeps the whole completeness contract side by side.
+//nolint:gocognit // One matrix keeps the whole completeness contract side by side.
 func TestCalendarCompleteness(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

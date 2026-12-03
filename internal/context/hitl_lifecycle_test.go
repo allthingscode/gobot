@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-//nolint:gocognit,cyclop // transition matrix verifies all preserved row fields
+//nolint:gocognit // transition matrix verifies all preserved row fields
 func TestHITLDeliveryLifecycle(t *testing.T) {
 	t.Parallel()
 	for _, decision := range []string{"approved", "rejected"} {

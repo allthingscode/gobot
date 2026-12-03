@@ -20,6 +20,10 @@ jobs:
                 with:
                     go-version-file: go.mod
                     cache: true
+            -   name: Check complexity exceptions
+                run: |
+                    go run -mod=readonly ./scripts/check_lint_exceptions
+                    go test -mod=readonly ./scripts/check_lint_exceptions
             -   name: golangci-lint
                 uses: golangci/golangci-lint-action@v9
                 with:

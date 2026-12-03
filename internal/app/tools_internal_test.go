@@ -95,7 +95,6 @@ func TestAppendGmailTools_SendOnly(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // Each registered tool has an independent side-effect assertion.
 func TestAppendCalendarTaskTools(t *testing.T) {
 	t.Parallel()
 	var tools []Tool

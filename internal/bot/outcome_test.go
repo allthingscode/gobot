@@ -13,7 +13,7 @@ import (
 	"github.com/allthingscode/gobot/internal/observability"
 )
 
-//nolint:paralleltest,gocognit,cyclop // table covers traced and untraced dispatch while capturing the global logger
+//nolint:paralleltest,gocognit // table covers traced and untraced dispatch while capturing the global logger
 func TestExpectedOutcomes(t *testing.T) {
 	denied := errors.New("denied")
 	delivery := errors.New("delivery failure")

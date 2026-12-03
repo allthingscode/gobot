@@ -311,7 +311,6 @@ func abs(x float64) float64 {
 	return x
 }
 
-//nolint:cyclop // test complexity justified by isolation verification
 func TestHybridSearch_Isolation(t *testing.T) {
 	t.Parallel()
 	tmpDir, err := os.MkdirTemp("", "hybrid-isolation-*")

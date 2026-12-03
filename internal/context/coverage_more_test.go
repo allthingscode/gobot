@@ -21,7 +21,6 @@ func TestIdempotencyHashMismatchHelper(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // Exercises several pairing and manager branches against one SQLite fixture.
 func TestPairingStoreCountAuthorizedAndManagerAccessors(t *testing.T) {
 	t.Parallel()
 

@@ -155,7 +155,7 @@ func validateChat(t *testing.T, srv *Server, h *mockHandler, session, text, expe
 		SessionKey: session,
 		Text:       text,
 	}
-	body, _ := json.Marshal(in) // nolint:gosec // SessionKey is not a secret
+	body, _ := json.Marshal(in) //nolint:gosec // SessionKey is not a secret
 	req := httptest.NewRequestWithContext(context.Background(), "POST", "/chat", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.handleChat(w, req)
@@ -193,7 +193,7 @@ func validateChatError(t *testing.T, srv *Server, method, path string, body io.R
 func validateChatHandlerError(t *testing.T, srv *Server, text, expectedError string) {
 	t.Helper()
 	in := InboundRequest{Text: text}
-	body, _ := json.Marshal(in) // nolint:gosec // SessionKey is not a secret
+	body, _ := json.Marshal(in) //nolint:gosec // SessionKey is not a secret
 	req := httptest.NewRequestWithContext(context.Background(), "POST", "/chat", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.handleChat(w, req)

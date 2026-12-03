@@ -52,3 +52,14 @@ golangci-lint run --modules-download-mode=readonly
 - **CI Validation**: All CI checks (lint, test, doc-lint, coverage) must pass before review.
 - **Commit Messages**: Use the imperative mood and present tense (e.g., `add`, `fix`, `refactor`).
 - **Documentation**: Update relevant documentation in `docs/` if your change affects architecture or configuration.
+
+## Lint exceptions
+
+Every `//nolint` must name its linters and explain the specific reason for the exception. For production code, a new exception for `funlen`, `gocyclo`, `gocognit`, or `cyclop` requires an architect decision: escalate rather than add one yourself. Approved exceptions must be recorded in the reviewed `scripts/lint-exceptions.json` allowlist. The existing baseline was grandfathered on 2026-12-02; it does not represent separate approvals for each entry.
+
+Each JSON array entry identifies a repository-relative `path`, `function` (including the receiver for methods), and `linter`, and supplies a standalone technical `reason` and ISO `decided` date. An optional `pending_removal` is a local follow-up pointer. Remove the corresponding entry when an exception is removed. The checker scans Go source across build tags and rejects both unlisted and stale entries; it cannot verify who made a decision. Run it and its fixtures locally with:
+
+```sh
+go run -mod=readonly ./scripts/check_lint_exceptions
+go test -mod=readonly ./scripts/check_lint_exceptions
+```

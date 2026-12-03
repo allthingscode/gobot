@@ -86,7 +86,7 @@ func verifyProperties(t *testing.T, properties map[string]any) {
 			items, ok := prop["items"].(map[string]any)
 			if !ok {
 				t.Errorf("property %s: items not found", ep.name)
-			} else if items["type"] != "string" { //nolint:goconst // test fixture
+			} else if items["type"] != "string" {
 				t.Errorf("property %s: expected items type string, got %s", ep.name, items["type"])
 			}
 		}

@@ -548,7 +548,7 @@ func TestDecode_ReadError(t *testing.T) {
 
 func TestDecode_OnlyBOM(t *testing.T) {
 	t.Parallel()
-	bom := []byte{0xEF, 0xBB, 0xBF} //nolint:prealloc // BOM literal; preallocating would obscure intent
+	bom := []byte{0xEF, 0xBB, 0xBF}
 	_, err := decode(bytes.NewReader(bom))
 	if err == nil {
 		t.Fatal("expected parse error for BOM-only input, got nil")

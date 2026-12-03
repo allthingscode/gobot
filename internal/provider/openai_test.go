@@ -18,7 +18,7 @@ import (
 func TestOpenAIProvider_Name(t *testing.T) {
 	t.Parallel()
 	p := NewOpenAIProvider("test-key", "")
-	if p.Name() != "openai" { //nolint:goconst // test fixture
+	if p.Name() != "openai" {
 		t.Errorf("got %q, want %q", p.Name(), "openai")
 	}
 }
@@ -45,7 +45,6 @@ func TestOpenAIProvider_Models(t *testing.T) {
 	}
 }
 
-//nolint:cyclop,funlen // test complexity justified by multi-step verification
 func TestOpenAIProvider_Chat_Success(t *testing.T) {
 	t.Parallel()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +134,7 @@ func TestOpenAIProvider_Chat_Success(t *testing.T) {
 	if len(resp.Message.ToolCalls) != 1 {
 		t.Fatalf("got %d tool calls, want 1", len(resp.Message.ToolCalls))
 	}
-	if resp.Message.ToolCalls[0].Name != "my_tool" { //nolint:goconst // test fixture
+	if resp.Message.ToolCalls[0].Name != "my_tool" {
 		t.Errorf("got tool name %q, want 'my_tool'", resp.Message.ToolCalls[0].Name)
 	}
 }

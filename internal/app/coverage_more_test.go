@@ -345,7 +345,7 @@ func (w *signalWriter) Write(p []byte) (int, error) {
 
 func (w *signalWriter) Close() error { return nil }
 
-//nolint:cyclop,paralleltest // Single test owns the fake MCP process lifecycle.
+//nolint:paralleltest // Single test owns the fake MCP process lifecycle.
 func TestMCPServerStartCallAndStop(t *testing.T) {
 	//nolint:paralleltest // spawns this test binary as a subprocess
 	ctx := context.Background()
@@ -379,7 +379,7 @@ func TestMCPServerStartCallAndStop(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,gocognit,cyclop // Helper process test is gated by GO_WANT_MCP_HELPER; one switch over fixture modes.
+//nolint:paralleltest,gocognit // Helper process test is gated by GO_WANT_MCP_HELPER; one switch over fixture modes.
 func TestMCPServerHelperProcess(t *testing.T) {
 	if os.Getenv("GO_WANT_MCP_HELPER") != "1" {
 		return
@@ -536,7 +536,6 @@ func (f *fakeSpawnRunner) SetMaxToolIterations(n int) {
 	f.limit = n
 }
 
-//nolint:cyclop // Covers wrapper forwarding and error branches together.
 func TestIterLimitRunnerBranches(t *testing.T) {
 	t.Parallel()
 
@@ -609,7 +608,7 @@ func TestExecuteToolInnerBranches(t *testing.T) {
 	}
 }
 
-//nolint:cyclop,paralleltest // Exercises miss, hit, mismatch, and empty-hash idempotency branches against one DB.
+//nolint:paralleltest // Exercises miss, hit, mismatch, and empty-hash idempotency branches against one DB.
 func TestExecuteToolIdempotencyBranches(t *testing.T) {
 	root := t.TempDir()
 	t.Cleanup(agentctx.ResetCheckpointManagerInstancesForTest)

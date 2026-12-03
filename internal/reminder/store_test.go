@@ -110,7 +110,6 @@ func TestCreateValidationAndWriteFailure(t *testing.T) {
 	})
 }
 
-//nolint:cyclop // Checks persistence and cross-owner attempts against the same restarted database.
 func TestStoreRestartOwnershipAndOffset(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

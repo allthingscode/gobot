@@ -249,7 +249,7 @@ func TestReminderPolicyAndHITL(t *testing.T) {
 	}
 }
 
-//nolint:cyclop,gocognit // Runs the actual hook chain for create/cancel with independent approval and denial controls.
+//nolint:gocognit // Runs the actual hook chain for create/cancel with independent approval and denial controls.
 func checkReminderHooks(t *testing.T, name, action string) {
 	t.Helper()
 	auth := reminderTestAuth(t)
@@ -408,7 +408,7 @@ func assertApprovedReminderDelivery(t *testing.T, row reminder.Reminder, text st
 	}
 }
 
-//nolint:gocognit,cyclop // Checks durable outcomes for both one-time and series writes.
+//nolint:gocognit // Checks durable outcomes for both one-time and series writes.
 func assertReminderHookState(t *testing.T, store *reminder.Store, owner reminder.Owner, name string, changed bool) {
 	t.Helper()
 	if name == createSeriesName || name == cancelSeriesName {
@@ -474,7 +474,7 @@ func TestReminderCancelAfterClaimMessage(t *testing.T) {
 	}
 }
 
-//nolint:cyclop,gocognit // Exercises both series writes across actual ingress boundaries.
+//nolint:gocognit // Exercises both series writes across actual ingress boundaries.
 func TestSeriesWriteIngressSecurity(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{createSeriesName, cancelSeriesName} {

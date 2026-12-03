@@ -34,7 +34,6 @@ func TestShellExecTool_Name(t *testing.T) {
 	}
 }
 
-//nolint:funlen // table-driven coverage for shell_exec behaviors
 func TestShellExecTool_Execute(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

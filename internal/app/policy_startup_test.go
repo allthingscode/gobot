@@ -18,7 +18,7 @@ import (
 
 const invalidPolicyState = "invalid"
 
-//nolint:gocognit,cyclop,funlen // Path-state matrix verifies failure atomicity and independent policy/HITL enforcement.
+//nolint:gocognit // Path-state matrix verifies failure atomicity and independent policy/HITL enforcement.
 func TestSetupHooksPolicyPaths(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -98,7 +98,7 @@ func TestSetupHooksPolicyPaths(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Startup failure matrix asserts no hooks, idempotency, or readiness publication.
+//nolint:gocognit // Startup failure matrix asserts no hooks, idempotency, or readiness publication.
 func TestRunAgentLoopPolicyFailureBeforeServices(t *testing.T) {
 	t.Parallel()
 	for _, state := range []string{"missing", invalidPolicyState, "directory"} {

@@ -18,7 +18,7 @@ type freeBusyTransport func(*http.Request) (*http.Response, error)
 
 func (f freeBusyTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-//nolint:gocognit,cyclop // The request and response matrix asserts the full offline contract.
+//nolint:gocognit // The request and response matrix asserts the full offline contract.
 func TestFreeBusy(t *testing.T) {
 	t.Parallel()
 	request := OpenTimeRequest{"2026-01-01T00:00:00Z", "2026-01-01T04:00:00Z", "UTC", 60}
@@ -64,7 +64,6 @@ func TestFreeBusy(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // Failure cases all assert that no partial slots escape.
 func TestOpenTimeValidationAndFailures(t *testing.T) {
 	t.Parallel()
 	valid := OpenTimeRequest{"2026-01-01T00:00:00Z", "2026-01-01T04:00:00Z", "UTC", 60}
@@ -94,7 +93,6 @@ func TestOpenTimeValidationAndFailures(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // The cap fixture loop is not a subtest loop.
 func TestOpenTimeTransitionsAndCap(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

@@ -19,7 +19,7 @@ import (
 	"github.com/allthingscode/gobot/internal/dashboard"
 )
 
-//nolint:paralleltest,gocognit,cyclop // captures logger and exercises listener variants
+//nolint:paralleltest,gocognit // captures logger and exercises listener variants
 func TestSSEStartupResult(t *testing.T) {
 	cases := []struct {
 		name, address, token, host string

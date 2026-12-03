@@ -48,7 +48,7 @@ func (f *draftFake) CreateReplyDraft(context.Context, google.ReplySource, string
 	return "draft", nil
 }
 
-//nolint:gocognit,cyclop // covers the approval lifecycle.
+//nolint:gocognit // covers the approval lifecycle.
 func TestDraftApprovalLifecycle(t *testing.T) {
 	for _, tc := range []struct {
 		name, action, policy string

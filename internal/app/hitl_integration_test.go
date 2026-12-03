@@ -214,7 +214,7 @@ func TestCalendarRescheduleHITL(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // exercises the approval lifecycle across all failure modes
+//nolint:gocognit // exercises the approval lifecycle across all failure modes
 func runCalendarHITLCase(t *testing.T, tc calendarHITLCase) {
 	t.Helper()
 	if tc.session == "" {
@@ -545,7 +545,6 @@ func hitlLoopContext(action string) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), timeout)
 }
 
-//nolint:cyclop // checks each independent failure mode and execution outcome
 func assertHITLLoopResult(t *testing.T, tc hitlLoopCase, err error, calls int32) {
 	t.Helper()
 	if (err != nil) != tc.denied {

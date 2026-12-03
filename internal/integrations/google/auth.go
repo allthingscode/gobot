@@ -52,7 +52,8 @@ type storedToken struct {
 }
 
 // TimeoutClient is the shared HTTP client with a 30s timeout used for all Google API calls.
-// nolint:gochecknoglobals // HTTP client is intentionally shared for connection reuse
+//
+//nolint:gochecknoglobals // HTTP client is intentionally shared for connection reuse
 var TimeoutClient = &http.Client{Timeout: 30 * time.Second}
 
 // AuthorizeInteractive starts a local server to handle the OAuth2 callback,
@@ -160,7 +161,7 @@ func waitForAuthCode(port int) (string, error) {
 
 func persistToken(secretsRoot string, token *storedToken) error {
 	store := tokenStore(secretsRoot)
-	// nolint:gosec // RefreshToken is a secret, but we must marshal it to persist it.
+	//nolint:gosec // RefreshToken is a secret, but we must marshal it to persist it.
 	tokenJSON, err := json.MarshalIndent(token, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal token: %w", err)
@@ -298,7 +299,7 @@ func tryLoadTokenFromDPAPI(ctx context.Context, secretsRoot string, client *http
 		if err := refreshToken(ctx, &tok, client); err != nil {
 			return "", false
 		}
-		// nolint:gosec // RefreshToken is a secret, but we must marshal it to persist it.
+		//nolint:gosec // RefreshToken is a secret, but we must marshal it to persist it.
 		if updated, err := json.Marshal(tok); err == nil {
 			if err := store.Set("google_oauth_token", string(updated)); err != nil {
 				// The refreshed token is already valid for this call; secure-store
@@ -332,7 +333,7 @@ func refreshAndSaveToken(ctx context.Context, tok *storedToken, path string, cli
 	if err := refreshToken(ctx, tok, client); err != nil {
 		return fmt.Errorf("google token refresh: %w", err)
 	}
-	// nolint:gosec // RefreshToken is a secret
+	//nolint:gosec // RefreshToken is a secret
 	if updated, err := json.Marshal(tok); err == nil {
 		_ = state.WriteFileAtomic(path, updated, 0o600)
 	}

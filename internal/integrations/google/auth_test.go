@@ -63,7 +63,7 @@ func TestBearerToken_ExpiredRefreshes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "new-token" { //nolint:goconst // test fixture token
+	if got != "new-token" {
 		t.Errorf("want new-token, got %q", got)
 	}
 	tokenData, err := os.ReadFile(GoogleTokenPath(dir))

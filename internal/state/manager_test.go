@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-//nolint:gocognit,cyclop // Table matrices inspect persisted lifecycle state and failure evidence together.
+//nolint:gocognit // Table matrices inspect persisted lifecycle state and failure evidence together.
 func TestManager_ArchiveMaterializesJournal(t *testing.T) {
 	t.Parallel()
 	for _, journaled := range []bool{false, true} {
@@ -79,7 +79,7 @@ func TestManager_ArchiveMaterializesJournal(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Table matrices inspect persisted lifecycle state and failure evidence together.
+//nolint:gocognit // Table matrices inspect persisted lifecycle state and failure evidence together.
 func TestManager_ArchiveFailurePreservesEvidence(t *testing.T) {
 	t.Parallel()
 	for _, failure := range []string{"read", "replay", "write"} {
@@ -390,7 +390,7 @@ func TestManagerListActiveEmpty(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Deterministic filesystem fixtures cover three independent failure classes.
+//nolint:gocognit // Deterministic filesystem fixtures cover three independent failure classes.
 func obstructArchive(t *testing.T, failure, checkpointPath, journalPath, archivePath string, originalCheckpoint, originalJournal []byte) func() {
 	t.Helper()
 	var restore func()

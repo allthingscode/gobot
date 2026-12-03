@@ -272,7 +272,7 @@ func TestGeminiProvider_Embed_Errors(t *testing.T) {
 	})
 }
 
-//nolint:gocognit,cyclop,funlen // table of stall scenarios with local helpers
+//nolint:gocognit // table of stall scenarios with local helpers
 func TestGeminiProvider_Embed_RequestBounds(t *testing.T) {
 	t.Parallel()
 	const guard = 30 * time.Second

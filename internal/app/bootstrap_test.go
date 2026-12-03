@@ -44,7 +44,6 @@ func TestInitProviders_OpenRouterRouting(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // simulates host credentials before the child installs its fixture
 func TestInitProviders_IgnoresAmbientCredentials(t *testing.T) {
 	// These stand in for operator paths; the routing test must replace them.
 	ambient := t.TempDir()
@@ -214,7 +213,7 @@ func TestAgentRunner_SetTools(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Keep cross-owner setup and provider identity assertions together.
+//nolint:gocognit // Keep cross-owner setup and provider identity assertions together.
 func TestBuildAgentStack_IndependentOwners(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -264,7 +263,6 @@ func TestBuildAgentStack_IndependentOwners(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // sets process environment for the helper subprocess
 func TestBuildAgentStack_CleanupStopsMCPServers(t *testing.T) {
 	t.Setenv("GO_WANT_MCP_HELPER", "1")
 	t.Setenv("GO_MCP_BEHAVIOR", "")

@@ -290,7 +290,6 @@ func (s *scriptedMCPCaller) Call(_ context.Context, method string, params any) (
 	return page.response, page.err
 }
 
-//nolint:cyclop // verifies ordered proxies, preserved declarations and forwarded calls together
 func TestEnumerateMCPTools_Pages(t *testing.T) {
 	t.Parallel()
 	const first = `{"result":{"tools":[{"name":"original-name","description":"original description","inputSchema":{"type":"object","required":["query"]}}],"nextCursor":" A /?=+ "}}`
@@ -380,7 +379,7 @@ func TestEnumerateMCPTools_FailuresAndCancellation(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,gocognit,cyclop // global hook requires serial registration assertions for success and fallback
+//nolint:paralleltest,gocognit // global hook requires serial registration assertions for success and fallback
 func TestAppendMCPTools_PaginatedEnumeration(t *testing.T) {
 	original := enumerateMCPToolsFunc
 	t.Cleanup(func() { enumerateMCPToolsFunc = original })
@@ -864,7 +863,6 @@ func TestMCPServer_RepeatedCancelKeepsSingleReaderAndStopJoins(t *testing.T) {
 	}
 }
 
-//nolint:cyclop // one lifecycle walk: never-started, running, double stop, restart
 func TestMCPServer_StopIsIdempotentKillsAndRestarts(t *testing.T) {
 	t.Parallel()
 	never := &MCPServer{name: "never"}
@@ -915,7 +913,6 @@ func TestMCPServer_DeadTransportRestartsOnNextCall(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // overrides package timeout and process environment
 func TestAppendMCPTools_DiscoveryBoundedAndStopsFailedServer(t *testing.T) {
 	t.Setenv("GO_WANT_MCP_HELPER", "1")
 	t.Setenv("GO_MCP_BEHAVIOR", "silent_list")
@@ -950,7 +947,6 @@ func TestAppendMCPTools_DiscoveryBoundedAndStopsFailedServer(t *testing.T) {
 	cleanup()
 }
 
-//nolint:paralleltest // overrides process environment
 func TestAppendMCPTools_CleanupStopsServersIdempotently(t *testing.T) {
 	t.Setenv("GO_WANT_MCP_HELPER", "1")
 	t.Setenv("GO_MCP_BEHAVIOR", "")

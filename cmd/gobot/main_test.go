@@ -1,4 +1,3 @@
-//nolint:testpackage // main package tests share command helpers
 package main
 
 import (

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-//nolint:gocognit,cyclop // Table matrices inspect persisted lifecycle state and failure evidence together.
+//nolint:gocognit // Table matrices inspect persisted lifecycle state and failure evidence together.
 func TestReopenedWorkflow_CheckpointAndArchive(t *testing.T) {
 	t.Parallel()
 	for _, terminal := range []WorkflowStatus{StatusCompleted, StatusFailed} {
@@ -350,8 +350,6 @@ func TestCheckpointIntegrity_VerifiesAtomicity(t *testing.T) {
 }
 
 // TestFullWorkflowLifecycle exercises complete create-update-archive cycle.
-//
-//nolint:cyclop // test complexity justified by full lifecycle coverage
 func TestFullWorkflowLifecycle(t *testing.T) {
 	t.Parallel()
 	tempDir := t.TempDir()

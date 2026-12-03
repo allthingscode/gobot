@@ -28,7 +28,7 @@ func stepWorker(t *testing.T, w *Worker, now time.Time, want bool) {
 	}
 }
 
-//nolint:gocognit,cyclop // Three attempts and two restarts verify one persisted delivery history.
+//nolint:gocognit // Three attempts and two restarts verify one persisted delivery history.
 func TestWorkerRetryRestartAndSafeLogs(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

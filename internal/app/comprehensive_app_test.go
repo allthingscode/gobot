@@ -639,7 +639,7 @@ func TestInitProviders_Coverage(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Providers.Gemini.APIKey = "AIzaSyTest"
 
-	_, _, _ = app.InitProviders(context.Background(), cfg) //nolint:errcheck // smoke test
+	_, _, _ = app.InitProviders(context.Background(), cfg)
 }
 
 func TestBuildAgentStack_Routing_Coverage(t *testing.T) {

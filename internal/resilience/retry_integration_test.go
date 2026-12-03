@@ -13,6 +13,11 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+const (
+	retryStateOpen   = "open"
+	retryStateClosed = "closed"
+)
+
 func TestRetryIntegration_5xxFailures(t *testing.T) {
 	t.Parallel()
 	fs := testutil.NewFaultyServer()
@@ -196,7 +201,7 @@ func TestRetryIntegration_CircuitBreakerTripping(t *testing.T) {
 		t.Fatal("expected error from second execution, got nil")
 	}
 
-	if cb.State() != "open" { //nolint:goconst // test fixture
+	if cb.State() != retryStateOpen {
 		t.Errorf("expected circuit breaker to be open, got %s", cb.State())
 	}
 
@@ -235,7 +240,7 @@ func TestRetryIntegration_RecoveryAfterNetworkReturns(t *testing.T) {
 		})
 	}
 
-	if cb.State() != "open" { //nolint:goconst // test fixture
+	if cb.State() != retryStateOpen {
 		t.Fatalf("expected CB to be open, got %s", cb.State())
 	}
 
@@ -265,7 +270,7 @@ func TestRetryIntegration_RecoveryAfterNetworkReturns(t *testing.T) {
 		t.Fatalf("expected success on recovery, got %v", err)
 	}
 
-	if cb.State() != "closed" { //nolint:goconst // test fixture
+	if cb.State() != retryStateClosed {
 		t.Errorf("expected CB to be closed after successful recovery call, got %s", cb.State())
 	}
 }

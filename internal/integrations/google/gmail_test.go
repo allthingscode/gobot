@@ -381,7 +381,7 @@ type gmailPageBody struct {
 
 func (b gmailPageBody) Close() error { *b.closed = true; return nil }
 
-//nolint:gocognit,cyclop // Table fixtures assert the complete request/response contract.
+//nolint:gocognit // Table fixtures assert the complete request/response contract.
 func TestSearchMessagesPagination(t *testing.T) {
 	t.Parallel()
 	fullPage := `{"messages":[` + strings.TrimSuffix(strings.Repeat(`{"id":"bulk"},`, 500), ",") + `],"nextPageToken":"last"}`
@@ -457,7 +457,7 @@ func TestSearchMessagesPagination(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Fault-injection table keeps request state and failure assertions together.
+//nolint:gocognit // Fault-injection table keeps request state and failure assertions together.
 func TestSearchMessagesLaterFailures(t *testing.T) {
 	t.Parallel()
 	const deadlineCase = "deadline"

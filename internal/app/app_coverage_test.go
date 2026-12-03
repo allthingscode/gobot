@@ -649,9 +649,9 @@ func TestShellExecTool_Declaration(t *testing.T) {
 // --- buildSystemPrompt ---
 
 func TestBuildSystemPrompt_NilMemStore(t *testing.T) {
-	runner := &AgentRunner{SystemPrompt: "base prompt"} //nolint:goconst // shared test string; extracting crosses file boundaries
+	runner := &AgentRunner{SystemPrompt: "base prompt"}
 	result := runner.buildSystemPrompt(context.Background(), "session", nil, nil)
-	if result != "base prompt" { //nolint:goconst // shared test string; refactoring across files is out of scope
+	if result != "base prompt" {
 		t.Errorf("expected 'base prompt', got %q", result)
 	}
 }
@@ -923,7 +923,6 @@ func testRuntimeJoinsScheduledCompaction(t *testing.T, cron bool) {
 	assertRuntimeJoinsCompaction(t, ctx, cancel, managers, wrapped, done, &releaseOnce)
 }
 
-//nolint:cyclop // Each barrier reports a distinct runtime failure.
 func assertRuntimeJoinsCompaction(t *testing.T, ctx context.Context, cancel context.CancelFunc, managers <-chan *agent.SessionManager, wrapped *shutdownCompactionStore, done <-chan error, releaseOnce *sync.Once) {
 	t.Helper()
 	var mgr *agent.SessionManager
@@ -971,7 +970,7 @@ func assertRuntimeJoinsCompaction(t *testing.T, ctx context.Context, cancel cont
 	}
 }
 
-//nolint:gocognit,cyclop // The shared-deadline scenario coordinates two independent workers.
+//nolint:gocognit // The shared-deadline scenario coordinates two independent workers.
 func TestJoinSessionCompactionsSharedDeadline(t *testing.T) {
 	root := t.TempDir()
 	store, err := agentctx.GetCheckpointManager(root)

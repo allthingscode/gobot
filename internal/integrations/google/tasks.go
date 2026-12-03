@@ -175,7 +175,7 @@ func completeTaskWithClient(ctx context.Context, secretsRoot, tasklistID, taskID
 		return fmt.Errorf("tasks auth: %w", err)
 	}
 	if tasklistID == "" {
-		tasklistID = "@default" //nolint:goconst // Google API default task list identifier
+		tasklistID = "@default"
 	}
 	apiURL := fmt.Sprintf("%s/lists/%s/tasks/%s", tasksBaseURL, tasklistID, taskID)
 	var updated struct{}
@@ -196,7 +196,7 @@ func updateTaskWithClient(ctx context.Context, secretsRoot, tasklistID, taskID, 
 		return fmt.Errorf("tasks auth: %w", err)
 	}
 	if tasklistID == "" {
-		tasklistID = "@default" //nolint:goconst // Google API default task list identifier
+		tasklistID = "@default"
 	}
 	body := map[string]string{}
 	if title != "" {

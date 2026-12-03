@@ -9,6 +9,10 @@ formatters:
 
 linters:
     settings:
+        nolintlint:
+            require-explanation: true
+            require-specific: true
+            allow-unused: false
         errorlint:
             errorf: true # Ensure fmt.Errorf uses %w for wrapping errors
         revive:
@@ -80,6 +84,8 @@ linters:
             - path: ".*_test\\.go$"
               linters:
                   - wrapcheck
+                  - funlen
+                  - cyclop
             - path: "cli_coverage_test\\.go$"
               linters:
                   - paralleltest
@@ -89,6 +95,7 @@ linters:
                   - paralleltest
 
     enable:
+        - nolintlint
         - errcheck
         - errorlint
         - nilerr

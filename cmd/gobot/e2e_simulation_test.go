@@ -1,4 +1,3 @@
-//nolint:testpackage // intentionally uses unexported types from main package
 package main
 
 import (

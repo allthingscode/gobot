@@ -73,7 +73,7 @@ func deliveryDispatcher(t *testing.T, response string) (*CronDispatcher, *delive
 	return cd, prov, api
 }
 
-//nolint:gocognit,cyclop // Keep each delivery contract matrix and its assertions together.
+//nolint:gocognit // Keep each delivery contract matrix and its assertions together.
 func TestCronDeliveryTelegram(t *testing.T) {
 	cause := errors.New("transport unavailable")
 	for _, specialist := range []bool{false, true} {
@@ -208,7 +208,7 @@ func installDeliveryTransport(t *testing.T, mode string, calls *int) {
 	t.Cleanup(func() { google.TimeoutClient = old })
 }
 
-//nolint:gocognit,cyclop // Keep each delivery contract matrix and its assertions together.
+//nolint:gocognit // Keep each delivery contract matrix and its assertions together.
 func TestCronDeliveryEmail(t *testing.T) {
 	for _, kind := range []string{"normal", "specialist", deliveryAlert} {
 		for _, mode := range []string{deliveryMissing, deliveryExpired, deliveryForbidden, deliverySuccess, deliveryFallback, deliveryAbsent, deliveryEmpty} {
@@ -270,7 +270,7 @@ func TestCronDeliveryEmail(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,cyclop // Keep each delivery contract matrix and its assertions together.
+//nolint:gocognit // Keep each delivery contract matrix and its assertions together.
 func TestBriefingRetryDeliveryOutcome(t *testing.T) {
 	for _, mode := range []string{deliveryMissing, deliverySuccess, deliveryEmpty} {
 		t.Run(mode, func(t *testing.T) {

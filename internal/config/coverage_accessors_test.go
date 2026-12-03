@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-//nolint:cyclop,funlen,gocognit // Broad accessor coverage intentionally keeps default/configured assertions together.
+//nolint:gocognit // Broad accessor coverage intentionally keeps default/configured assertions together.
 func TestAccessorDefaultsAndConfiguredValues(t *testing.T) {
 	t.Parallel()
 
@@ -99,7 +99,7 @@ func TestAccessorDefaultsAndConfiguredValues(t *testing.T) {
 	}
 }
 
-//nolint:cyclop,funlen,gocognit // Broad accessor coverage intentionally keeps provider/risk assertions together.
+//nolint:gocognit // Broad accessor coverage intentionally keeps provider/risk assertions together.
 func TestProviderTelemetryPathAndRiskAccessors(t *testing.T) {
 	t.Parallel()
 

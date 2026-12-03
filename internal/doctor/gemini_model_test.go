@@ -9,7 +9,7 @@ import (
 	"github.com/allthingscode/gobot/internal/config"
 )
 
-//nolint:gocognit,cyclop,paralleltest // The matrix checks aggregate results while isolating process environment.
+//nolint:gocognit,paralleltest // The matrix checks aggregate results while isolating process environment.
 func TestGetResultsGeminiModel(t *testing.T) {
 	t.Setenv("GOOGLE_API_KEY", "")
 	t.Setenv("GEMINI_API_KEY", "")
