@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -289,5 +290,55 @@ func TestRoutingProvider_MissingOverride(t *testing.T) {
 		if err != nil || got.Message.Content.String() != "executor" {
 			t.Fatalf("fallback = %v, %v", got, err)
 		}
+	}
+}
+
+func TestRoutingProvider_AmbiguousClassificationFallsBack(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		decision string
+	}{
+		{name: "empty", decision: ""},
+		{name: "explanation", decision: "YES, probably"},
+		{name: "uncertain", decision: "  maybe  "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testAmbiguousClassificationFallsBack(t, tc.decision)
+		})
+	}
+}
+
+func testAmbiguousClassificationFallsBack(t *testing.T, decision string) {
+	t.Helper()
+	request := provider.ChatRequest{
+		Model: "executor-model", SystemInstruction: "original instruction",
+		Messages:  []agentctx.StrategicMessage{{Role: agentctx.RoleUser, Content: &agentctx.MessageContent{Str: strPtr("perform the task")}}},
+		Tools:     []provider.ToolDeclaration{{Name: "write", Description: "modify state", Parameters: map[string]any{"type": "object"}, SideEffecting: true}},
+		MaxTokens: 123, Temperature: 0.4,
+	}
+	managerCalls, executorCalls := 0, 0
+	manager := &MockProvider{name: "manager", chatFunc: func(req provider.ChatRequest) (*provider.ChatResponse, error) {
+		managerCalls++
+		if req.Model != "manager-model" || !strings.Contains(req.SystemInstruction, "'YES' or 'NO'") {
+			t.Fatalf("unexpected manager request: %+v", req)
+		}
+		return &provider.ChatResponse{Message: agentctx.StrategicMessage{Content: &agentctx.MessageContent{Str: strPtr(decision)}}}, nil
+	}}
+	executor := &MockProvider{name: "executor", chatFunc: func(got provider.ChatRequest) (*provider.ChatResponse, error) {
+		executorCalls++
+		if !reflect.DeepEqual(got, request) {
+			t.Errorf("executor request = %+v, want %+v", got, request)
+		}
+		return &provider.ChatResponse{Message: agentctx.StrategicMessage{Content: &agentctx.MessageContent{Str: strPtr("executor response")}}}, nil
+	}}
+	p := provider.NewRoutingProvider(executor, manager, config.RoutingConfig{Enabled: true, ManagerModel: "manager-model"}, nil)
+	response, err := p.Chat(context.Background(), request)
+	if err != nil || response == nil || response.Message.Content.String() != "executor response" {
+		t.Fatalf("response = %v, error = %v", response, err)
+	}
+	if managerCalls != 1 || executorCalls != 1 {
+		t.Fatalf("manager calls = %d, executor calls = %d; want 1 each", managerCalls, executorCalls)
 	}
 }

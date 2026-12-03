@@ -94,17 +94,8 @@ func (r *AgentRunner) executeToolCallState(ctx context.Context, call toolCallSta
 	return TruncateToolResult(result, r.MaxToolResultBytes), nil
 }
 
-//nolint:cyclop // preserves normal hooks for the draft authorization context.
 func (r *AgentRunner) runToolWithHooks(ctx context.Context, call toolCallState) (string, error) {
-	if call.name == draftReplyToolName {
-		ctx = context.WithValue(ctx, draftAuthorizationKey{}, &draftAuthorization{})
-	}
-	if _, ok := r.ToolsByName[call.name].(*CreateTaskTool); ok {
-		ctx = context.WithValue(ctx, taskCreationKey{}, &taskCreation{
-			userID:    call.userID,
-			requestID: fmt.Sprintf("%s:%d:%d", call.invocationID, call.iter, call.seqLen),
-		})
-	}
+	ctx = r.toolAuthorizationContext(ctx, call)
 	override, err := r.preToolStep(ctx, call)
 	if err != nil {
 		return "", fmt.Errorf("pre-tool hook: %w", err)
@@ -116,6 +107,31 @@ func (r *AgentRunner) runToolWithHooks(ctx context.Context, call toolCallState) 
 	result, execErr := r.mainToolStep(ctx, call)
 
 	if execErr != nil {
+		return r.handleToolExecutionError(call, result, execErr)
+	}
+
+	if r.Hooks != nil {
+		result = r.runPostToolHooks(ctx, call.name, result)
+	}
+
+	return result, nil
+}
+
+func (r *AgentRunner) toolAuthorizationContext(ctx context.Context, call toolCallState) context.Context {
+	if call.name == draftReplyToolName {
+		ctx = context.WithValue(ctx, draftAuthorizationKey{}, &draftAuthorization{})
+	}
+	if _, ok := r.ToolsByName[call.name].(*CreateTaskTool); ok {
+		ctx = context.WithValue(ctx, taskCreationKey{}, &taskCreation{
+			userID:    call.userID,
+			requestID: fmt.Sprintf("%s:%d:%d", call.invocationID, call.iter, call.seqLen),
+		})
+	}
+	return ctx
+}
+
+func (r *AgentRunner) handleToolExecutionError(call toolCallState, result string, execErr error) (string, error) {
+	if execErr != nil {
 		if errors.Is(execErr, context.Canceled) ||
 			errors.Is(execErr, context.DeadlineExceeded) ||
 			errors.Is(execErr, agent.ErrToolDenied) {
@@ -125,10 +141,6 @@ func (r *AgentRunner) runToolWithHooks(ctx context.Context, call toolCallState) 
 			return "", fmt.Errorf("tool failure in fail-closed cron session [%s]: %w", call.name, execErr)
 		}
 		return r.handleCategoryAError(call.sessionKey, call.name, call.paramsHash, result, execErr), nil
-	}
-
-	if r.Hooks != nil {
-		result = r.runPostToolHooks(ctx, call.name, result)
 	}
 
 	return result, nil

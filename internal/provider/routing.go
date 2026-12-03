@@ -42,8 +42,6 @@ func (p *RoutingProvider) Models() []ModelInfo {
 }
 
 // Chat implements the routing logic.
-//
-//nolint:cyclop // Complex routing logic with classification and escalation
 func (p *RoutingProvider) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
 	// If the model is explicitly prefixed with "openrouter/", route to that
 	// provider directly if it exists.
@@ -64,17 +62,22 @@ func (p *RoutingProvider) Chat(ctx context.Context, req ChatRequest) (*ChatRespo
 		return resp, nil
 	}
 
-	// 1. Heuristic: If no tools and short message, use manager directly.
-	lastMsg := ""
-	if len(req.Messages) > 0 {
-		lastMsg = req.Messages[len(req.Messages)-1].Content.String()
-	}
-
+	lastMsg := lastRoutingMessage(req)
 	if len(req.Tools) == 0 && len(lastMsg) < 100 {
 		slog.Debug("routing: bypass classification (conversational)", "manager", p.cfg.ManagerModel)
 		return p.managerChat(ctx, req)
 	}
+	return p.classifyAndChat(ctx, req, lastMsg)
+}
 
+func lastRoutingMessage(req ChatRequest) string {
+	if len(req.Messages) > 0 {
+		return req.Messages[len(req.Messages)-1].Content.String()
+	}
+	return ""
+}
+
+func (p *RoutingProvider) classifyAndChat(ctx context.Context, req ChatRequest, lastMsg string) (*ChatResponse, error) {
 	// 2. Classification Turn
 	classifyReq := ChatRequest{
 		Model:             p.cfg.ManagerModel,

@@ -126,15 +126,10 @@ func InitIdempotency(ctx context.Context, cfg *config.Config, runner *AgentRunne
 }
 
 // SetupHooks initializes and registers lifecycle hooks for the agent and runner.
-//
-//nolint:gocognit,cyclop // wires policy and feature-specific approval hooks.
 func SetupHooks(cfg *config.Config, runner *AgentRunner, mgr *agent.SessionManager, api bot.API, store agent.CheckpointStore) (*agent.Hooks, *agent.HITLManager, error) {
-	policyPath := agent.ResolvePolicyFilePath(cfg.PolicyFilePath(), cfg.StorageRoot())
-	policy, err := agent.NewFilePolicy(policyPath)
-	if cfg.PolicyFilePath() == "" && errors.Is(err, os.ErrNotExist) {
-		policy = agent.AllowAllPolicy{}
-	} else if err != nil {
-		return nil, nil, fmt.Errorf("setup hooks: %w", err)
+	policy, err := setupHookPolicy(cfg)
+	if err != nil {
+		return nil, nil, err
 	}
 	hooks := &agent.Hooks{}
 	hitlStore, _ := store.(agent.HITLStore)
@@ -146,32 +141,56 @@ func SetupHooks(cfg *config.Config, runner *AgentRunner, mgr *agent.SessionManag
 	approvalHooks.RegisterPreTool(agent.NewPolicyHook(policy, hitl).PreToolHook)
 	approvalHooks.RegisterPreTool(hitl.PreToolHook)
 	hooks.RegisterPreTool(func(ctx context.Context, session, name string, args map[string]any) (string, error) {
-		if name == draftReplyToolName {
-			if policy.Evaluate(ctx, agent.PolicyContext{ToolName: name, SessionKey: session, Args: args}) == agent.PolicyDeny || !cfg.HumanInTheLoop() || !bot.IsTelegramSession(session) || bot.IsCronSession(session) {
-				return "", fmt.Errorf("%w: draft requires interactive approval", agent.ErrToolDenied)
-			}
-			tool, ok := runner.ToolsByName[name].(*draftReplyTool)
-			if !ok {
-				return "", fmt.Errorf("%w: draft tool unavailable", agent.ErrToolDenied)
-			}
-			return tool.executeApproved(ctx, session, args, hitl)
-		}
-		if name == rescheduleCalendarToolName {
-			return authorizeCalendarReschedule(ctx, session, args, runner, cfg, policy, hitl)
-		}
-		if tool, ok := runner.ToolsByName[name].(*CreateTaskTool); ok {
-			preparedArgs, err := prepareTaskCreationArgs(ctx, session, args, tool, policy)
-			if err != nil {
-				return "", err
-			}
-			args = preparedArgs
-		}
-		return approvalHooks.RunPreTool(ctx, session, name, args)
+		return authorizePreTool(ctx, session, name, args, runner, cfg, policy, hitl, &approvalHooks)
 	})
 
 	mgr.SetHooks(hooks)
 	runner.SetHooks(hooks)
 	return hooks, hitl, nil
+}
+
+func setupHookPolicy(cfg *config.Config) (agent.Policy, error) {
+	policyPath := agent.ResolvePolicyFilePath(cfg.PolicyFilePath(), cfg.StorageRoot())
+	policy, err := agent.NewFilePolicy(policyPath)
+	if cfg.PolicyFilePath() == "" && errors.Is(err, os.ErrNotExist) {
+		return agent.AllowAllPolicy{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("setup hooks: %w", err)
+	}
+	return policy, nil
+}
+
+func authorizePreTool(ctx context.Context, session, name string, args map[string]any, runner *AgentRunner, cfg *config.Config, policy agent.Policy, hitl *agent.HITLManager, hooks *agent.Hooks) (string, error) {
+	if name == draftReplyToolName {
+		return authorizeDraftReply(ctx, session, args, runner, cfg, policy, hitl)
+	}
+	if name == rescheduleCalendarToolName {
+		return authorizeCalendarReschedule(ctx, session, args, runner, cfg, policy, hitl)
+	}
+	if tool, ok := runner.ToolsByName[name].(*CreateTaskTool); ok {
+		prepared, err := prepareTaskCreationArgs(ctx, session, args, tool, policy)
+		if err != nil {
+			return "", err
+		}
+		args = prepared
+	}
+	result, err := hooks.RunPreTool(ctx, session, name, args)
+	if err != nil {
+		return "", fmt.Errorf("approval hooks: %w", err)
+	}
+	return result, nil
+}
+
+func authorizeDraftReply(ctx context.Context, session string, args map[string]any, runner *AgentRunner, cfg *config.Config, policy agent.Policy, hitl *agent.HITLManager) (string, error) {
+	if policy.Evaluate(ctx, agent.PolicyContext{ToolName: draftReplyToolName, SessionKey: session, Args: args}) == agent.PolicyDeny || !cfg.HumanInTheLoop() || !bot.IsTelegramSession(session) || bot.IsCronSession(session) {
+		return "", fmt.Errorf("%w: draft requires interactive approval", agent.ErrToolDenied)
+	}
+	tool, ok := runner.ToolsByName[draftReplyToolName].(*draftReplyTool)
+	if !ok {
+		return "", fmt.Errorf("%w: draft tool unavailable", agent.ErrToolDenied)
+	}
+	return tool.executeApproved(ctx, session, args, hitl)
 }
 
 func authorizeCalendarReschedule(ctx context.Context, session string, args map[string]any, runner *AgentRunner, cfg *config.Config, policy agent.Policy, hitl *agent.HITLManager) (string, error) {

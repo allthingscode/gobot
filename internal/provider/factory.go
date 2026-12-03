@@ -22,44 +22,26 @@ type Factory struct {
 }
 
 // InitAll initializes and registers all providers for which an API key is present.
-//
-//nolint:gocognit,cyclop // Provider registration is inherently linear
 func (f *Factory) InitAll(ctx context.Context, cfg *config.Config) error {
 	if f.Registry == nil {
 		f.Registry = NewRegistry()
 	}
-	// Gemini
-	if f.GeminiAPIKey != "" {
-		client, err := genai.NewClient(ctx, &genai.ClientConfig{
-			APIKey:  f.GeminiAPIKey,
-			Backend: genai.BackendGeminiAPI,
-		})
-		if err != nil {
-			return fmt.Errorf("gemini client: %w", err)
-		}
-		if err := f.Registry.Register(NewGeminiProvider(client)); err != nil {
-			return fmt.Errorf("register gemini: %w", err)
-		}
+	registrations := []struct {
+		enabled  bool
+		register func() error
+	}{
+		{f.GeminiAPIKey != "", func() error { return f.registerGemini(ctx) }},
+		{f.AnthropicAPIKey != "", func() error { return f.registerProvider("anthropic", NewAnthropicProvider(f.AnthropicAPIKey, "")) }},
+		{f.OpenAIAPIKey != "" || f.OpenAIBaseURL != "", func() error { return f.registerProvider("openai", NewOpenAIProvider(f.OpenAIAPIKey, f.OpenAIBaseURL)) }},
+		{f.OpenRouterAPIKey != "" || f.OpenRouterBaseURL != "", func() error {
+			return f.registerProvider("openrouter", NewOpenRouterProvider(f.OpenRouterAPIKey, f.OpenRouterBaseURL))
+		}},
 	}
-
-	// Anthropic
-	if f.AnthropicAPIKey != "" {
-		if err := f.Registry.Register(NewAnthropicProvider(f.AnthropicAPIKey, "")); err != nil {
-			return fmt.Errorf("register anthropic: %w", err)
-		}
-	}
-
-	// OpenAI / Compatible
-	if f.OpenAIAPIKey != "" || f.OpenAIBaseURL != "" {
-		if err := f.Registry.Register(NewOpenAIProvider(f.OpenAIAPIKey, f.OpenAIBaseURL)); err != nil {
-			return fmt.Errorf("register openai: %w", err)
-		}
-	}
-
-	// OpenRouter
-	if f.OpenRouterAPIKey != "" || f.OpenRouterBaseURL != "" {
-		if err := f.Registry.Register(NewOpenRouterProvider(f.OpenRouterAPIKey, f.OpenRouterBaseURL)); err != nil {
-			return fmt.Errorf("register openrouter: %w", err)
+	for _, registration := range registrations {
+		if registration.enabled {
+			if err := registration.register(); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -70,6 +52,21 @@ func (f *Factory) InitAll(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 
+	return nil
+}
+
+func (f *Factory) registerGemini(ctx context.Context) error {
+	client, err := genai.NewClient(ctx, &genai.ClientConfig{APIKey: f.GeminiAPIKey, Backend: genai.BackendGeminiAPI})
+	if err != nil {
+		return fmt.Errorf("gemini client: %w", err)
+	}
+	return f.registerProvider("gemini", NewGeminiProvider(client))
+}
+
+func (f *Factory) registerProvider(name string, provider Provider) error {
+	if err := f.Registry.Register(provider); err != nil {
+		return fmt.Errorf("register %s: %w", name, err)
+	}
 	return nil
 }
 
