@@ -119,3 +119,27 @@ func TestDraftAmbiguousTransport(t *testing.T) {
 		t.Fatalf("calls=%d err=%v", d.calls, err)
 	}
 }
+
+func TestDraftRedirectAndOversizedResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"redirect", http.StatusFound, ""},
+		{"oversized", http.StatusOK, strings.Repeat(" ", 1<<20) + `{"id":"draft"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			client := &http.Client{Transport: freeBusyTransport(func(*http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: tc.status, Header: http.Header{"Location": []string{"https://example.invalid/other"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			svc := &Service{baseURL: "https://example.invalid", httpClient: client}
+			_, err := svc.CreateReplyDraft(context.Background(), ReplySource{}, "reply")
+			if err == nil || !strings.Contains(err.Error(), "outcome unknown") || calls != 1 {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+		})
+	}
+}

@@ -30,77 +30,40 @@ func safeHeader(s string) bool {
 }
 
 // ValidateReplySource rejects ambiguous or unsafe source metadata.
-//
-//nolint:gocognit,cyclop // validates independent untrusted headers.
 func ValidateReplySource(m *Message, id string) (ReplySource, error) {
 	var out ReplySource
-	if len(id) > 256 || !gmailIDPattern.MatchString(id) || m == nil || m.ID != id || len(m.ThreadID) > 256 || !gmailIDPattern.MatchString(m.ThreadID) || m.Payload == nil {
-		return out, fmt.Errorf("invalid source identity or thread")
+	if err := validateReplyIdentity(m, id); err != nil {
+		return out, err
 	}
-	headers := map[string]string{}
-	present := map[string]bool{}
-	for _, h := range m.Payload.Headers {
-		n := strings.ToLower(h.Name)
-		switch n {
-		case "subject", "from", "reply-to", "message-id", "references":
-			if present[n] || !safeHeader(h.Value) {
-				return out, fmt.Errorf("duplicate or unsafe source header")
-			}
-			present[n] = true
-			headers[n] = h.Value
-		}
+	headers, present, err := collectReplyHeaders(m)
+	if err != nil {
+		return out, err
 	}
 	subject, err := new(mime.WordDecoder).DecodeHeader(headers["subject"])
-	if err != nil || len(subject) > 150 || !safeHeader(subject) || strings.TrimSpace(subject) == "" {
+	if err != nil || !validReplySubject(subject) {
 		return out, fmt.Errorf("invalid source subject")
 	}
-	recipient := headers["from"]
-	if present["reply-to"] {
-		recipient = headers["reply-to"]
-	}
-	addresses, err := mail.ParseAddressList(recipient)
-	if err != nil || len(addresses) != 1 || !safeHeader(addresses[0].Address) || !safeHeader(addresses[0].Name) || !strings.Contains(addresses[0].Address, "@") {
-		return out, fmt.Errorf("invalid source recipient")
-	}
-	if len(addresses[0].String()) > 400 {
-		return out, fmt.Errorf("source recipient too long")
-	}
-	msgID := strings.TrimSpace(headers["message-id"])
-	if len(msgID) > 150 || !messageIDPattern.MatchString(msgID) {
-		return out, fmt.Errorf("invalid source Message-ID")
-	}
-	if len(headers["references"]) > 700 {
-		return out, fmt.Errorf("source References too long")
-	}
-	refs := strings.Fields(headers["references"])
-	for _, ref := range refs {
-		if !messageIDPattern.MatchString(ref) {
-			return out, fmt.Errorf("invalid source References")
-		}
+	recipient, msgID, refs, err := validateReplyAddress(headers, present)
+	if err != nil {
+		return out, err
 	}
 	body, err := m.ExtractPlainText()
 	if err != nil || !utf8.ValidString(body) || strings.TrimSpace(body) == "" {
 		return out, fmt.Errorf("source plain text unavailable")
 	}
 	headerBytes, _ := json.Marshal(headers)
-	return ReplySource{HeaderDigest: sha256.Sum256(headerBytes), ID: id, ThreadID: m.ThreadID, Recipient: addresses[0].String(), Subject: subject, MessageID: msgID, References: strings.Join(refs, " "), Body: body}, nil
+	return ReplySource{HeaderDigest: sha256.Sum256(headerBytes), ID: id, ThreadID: m.ThreadID, Recipient: recipient, Subject: subject, MessageID: msgID, References: refs, Body: body}, nil
+}
+
+func validReplySubject(subject string) bool {
+	return len(subject) <= 150 && safeHeader(subject) && strings.TrimSpace(subject) != ""
 }
 
 // CreateReplyDraft submits exactly one draft request; uncertain outcomes require manual inspection.
-//
-//nolint:cyclop // one-shot request handles each outcome separately.
 func (s *Service) CreateReplyDraft(ctx context.Context, source ReplySource, body string) (string, error) {
-	refs := strings.TrimSpace(source.References + " " + source.MessageID)
-	raw := "To: " + source.Recipient + "\r\nSubject: " + mime.QEncoding.Encode("UTF-8", source.Subject) + "\r\nIn-Reply-To: " + source.MessageID + "\r\nReferences: " + refs + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-	encoded := base64.StdEncoding.EncodeToString([]byte(body))
-	for len(encoded) > 76 {
-		raw += encoded[:76] + "\r\n"
-		encoded = encoded[76:]
-	}
-	raw += encoded + "\r\n"
-	payload, err := json.Marshal(map[string]any{"message": map[string]string{"threadId": source.ThreadID, "raw": base64.RawURLEncoding.EncodeToString([]byte(raw))}})
+	payload, err := draftPayload(source, body)
 	if err != nil {
-		return "", fmt.Errorf("draft encode: %w", err)
+		return "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.baseURL+"/drafts", strings.NewReader(string(payload)))
 	if err != nil {
@@ -115,6 +78,62 @@ func (s *Service) CreateReplyDraft(ctx context.Context, source ReplySource, body
 		return "", fmt.Errorf("draft outcome unknown; check Gmail before trying again")
 	}
 	defer func() { _ = resp.Body.Close() }()
+	return decodeDraftResponse(resp)
+}
+
+func collectReplyHeaders(m *Message) (values map[string]string, seen map[string]bool, headerErr error) {
+	headers := map[string]string{}
+	present := map[string]bool{}
+	for _, h := range m.Payload.Headers {
+		n := strings.ToLower(h.Name)
+		switch n {
+		case "subject", "from", "reply-to", "message-id", "references":
+			if present[n] || !safeHeader(h.Value) {
+				return nil, nil, fmt.Errorf("duplicate or unsafe source header")
+			}
+			present[n] = true
+			headers[n] = h.Value
+		}
+	}
+	return headers, present, nil
+}
+
+func draftPayload(source ReplySource, body string) ([]byte, error) {
+	refs := strings.TrimSpace(source.References + " " + source.MessageID)
+	raw := "To: " + source.Recipient + "\r\nSubject: " + mime.QEncoding.Encode("UTF-8", source.Subject) + "\r\nIn-Reply-To: " + source.MessageID + "\r\nReferences: " + refs + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+	encoded := base64.StdEncoding.EncodeToString([]byte(body))
+	for len(encoded) > 76 {
+		raw += encoded[:76] + "\r\n"
+		encoded = encoded[76:]
+	}
+	raw += encoded + "\r\n"
+	payload, err := json.Marshal(map[string]any{"message": map[string]string{"threadId": source.ThreadID, "raw": base64.RawURLEncoding.EncodeToString([]byte(raw))}})
+	if err != nil {
+		return nil, fmt.Errorf("draft encode: %w", err)
+	}
+	return payload, nil
+}
+
+func validateReplyAddress(headers map[string]string, present map[string]bool) (recipientValue, messageID, references string, validationErr error) {
+	recipient := headers["from"]
+	if present["reply-to"] {
+		recipient = headers["reply-to"]
+	}
+	addresses, err := mail.ParseAddressList(recipient)
+	if err != nil || len(addresses) != 1 || !safeHeader(addresses[0].Address) || !safeHeader(addresses[0].Name) || !strings.Contains(addresses[0].Address, "@") {
+		return "", "", "", fmt.Errorf("invalid source recipient")
+	}
+	if len(addresses[0].String()) > 400 {
+		return "", "", "", fmt.Errorf("source recipient too long")
+	}
+	msgID, refs, err := validateReplyReferences(headers)
+	if err != nil {
+		return "", "", "", err
+	}
+	return addresses[0].String(), msgID, refs, nil
+}
+
+func decodeDraftResponse(resp *http.Response) (string, error) {
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return "", fmt.Errorf("draft permission denied; check Gmail read and compose grants and run gobot reauth")
 	}
@@ -129,4 +148,28 @@ func (s *Service) CreateReplyDraft(ctx context.Context, source ReplySource, body
 		return "", fmt.Errorf("draft outcome unknown; check Gmail before trying again")
 	}
 	return result.ID, nil
+}
+
+func validateReplyIdentity(m *Message, id string) error {
+	if len(id) > 256 || !gmailIDPattern.MatchString(id) || m == nil || m.ID != id || len(m.ThreadID) > 256 || !gmailIDPattern.MatchString(m.ThreadID) || m.Payload == nil {
+		return fmt.Errorf("invalid source identity or thread")
+	}
+	return nil
+}
+
+func validateReplyReferences(headers map[string]string) (messageID, references string, validationErr error) {
+	msgID := strings.TrimSpace(headers["message-id"])
+	if len(msgID) > 150 || !messageIDPattern.MatchString(msgID) {
+		return "", "", fmt.Errorf("invalid source Message-ID")
+	}
+	if len(headers["references"]) > 700 {
+		return "", "", fmt.Errorf("source References too long")
+	}
+	refs := strings.Fields(headers["references"])
+	for _, ref := range refs {
+		if !messageIDPattern.MatchString(ref) {
+			return "", "", fmt.Errorf("invalid source References")
+		}
+	}
+	return msgID, strings.Join(refs, " "), nil
 }

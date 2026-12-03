@@ -4,9 +4,12 @@ package reminder
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -42,6 +45,103 @@ func TestWeeklyTimes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInvalidSeriesNeverPersists(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t, t.TempDir())
+	owner := Owner{123, 17}
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, first, zone, end string
+		count                  int
+	}{
+		{"invalid date", "bad", "UTC", "", 1},
+		{"ambiguous date", "2027-10-31T01:30:00", "America/Chicago", "", 2},
+		{"two bounds", "2027-01-02T09:00:00", "UTC", "2027-02-01", 2},
+		{"end before start", "2027-01-02T09:00:00", "UTC", "2027-01-01", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := s.CreateSeries(ctx, owner, 0, "text", tc.first, tc.zone, tc.count, tc.end, now); err == nil {
+				t.Fatal("accepted invalid series")
+			}
+			items, err := s.ListSeries(ctx, owner)
+			if err != nil || len(items) != 0 {
+				t.Fatalf("invalid series persisted: %v, %v", items, err)
+			}
+		})
+	}
+}
+
+func TestSeriesFinishRejectsInvalidAndStaleClaims(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t, t.TempDir())
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	owner := Owner{123, 17}
+	if _, err := s.CreateSeries(ctx, owner, 0, "text", "2027-01-02T09:00:00", "UTC", 1, "", now); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(33 * time.Hour)
+	claim, ok, err := s.Claim(ctx, now)
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	for _, state := range []State{Pending, Cancelled, Skipped, State("invalid")} {
+		if err := s.Finish(ctx, claim, state, "", now); err == nil {
+			t.Errorf("accepted state %q", state)
+		}
+	}
+	stale := claim
+	stale.Attempts++
+	if err := s.Finish(ctx, stale, Delivered, "", now); err == nil {
+		t.Fatal("accepted stale claim")
+	}
+	items, err := s.ListSeries(ctx, owner)
+	if err != nil || len(items) != 1 || !items[0].InFlight {
+		t.Fatalf("claim changed: %v %v", items, err)
+	}
+	if err := s.Finish(ctx, claim, Delivered, "", now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListSeriesFailsClosedOnOccurrenceScan(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t, t.TempDir())
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	owner := Owner{123, 17}
+	if _, err := s.CreateSeries(ctx, owner, 0, "text", "2027-01-02T09:00:00", "UTC", 1, "", now); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.ListSeries(ctx, Owner{123, 18})
+	if err != nil || len(other) != 0 {
+		t.Fatalf("owner leak: %v %v", other, err)
+	}
+	execTestSQL(t, s, `UPDATE reminders SET due='invalid'`)
+	items, err := s.ListSeries(ctx, owner)
+	if err == nil || items != nil {
+		t.Fatalf("returned partial list: %v %v", items, err)
+	}
+}
+
+func TestListSeriesFailsClosedOnOccurrenceQuery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t, t.TempDir())
+	owner := Owner{123, 17}
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := s.CreateSeries(ctx, owner, 0, "text", "2027-01-02T09:00:00", "UTC", 1, "", now); err != nil {
+		t.Fatal(err)
+	}
+	execTestSQL(t, s, `DROP TABLE reminders`)
+	items, err := s.ListSeries(ctx, owner)
+	if err == nil || items != nil {
+		t.Fatalf("returned partial list: %v %v", items, err)
 	}
 }
 
@@ -276,5 +376,93 @@ func TestSeriesPermanentSendFailureVisible(t *testing.T) {
 	items, err := s.ListSeries(ctx, owner)
 	if err != nil || sends != 1 || len(items) != 1 || len(items[0].Outcomes) != 1 || items[0].Outcomes[0].State != Failed {
 		t.Fatalf("failed outcome: %+v %v sends=%d", items, err, sends)
+	}
+}
+
+var errInjectedRows = errors.New("injected rows failure")
+
+type seriesRowsConnector struct{ sets [2]*seriesTestRows }
+
+func (c *seriesRowsConnector) Connect(context.Context) (driver.Conn, error) {
+	return &seriesRowsConn{c: c}, nil
+}
+func (c *seriesRowsConnector) Driver() driver.Driver { return seriesRowsDriver{} }
+
+type seriesRowsDriver struct{}
+
+func (seriesRowsDriver) Open(string) (driver.Conn, error) { return nil, errors.New("unused") }
+
+type seriesRowsConn struct{ c *seriesRowsConnector }
+
+func (*seriesRowsConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
+func (*seriesRowsConn) Close() error                        { return nil }
+func (*seriesRowsConn) Begin() (driver.Tx, error)           { return nil, errors.New("unused") }
+func (c *seriesRowsConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "FROM reminder_series") {
+		return c.c.sets[0], nil
+	}
+	return c.c.sets[1], nil
+}
+
+type seriesTestRows struct {
+	values []driver.Value
+	mode   string
+	next   int
+	closed bool
+}
+
+func (r *seriesTestRows) Columns() []string { return make([]string, len(r.values)) }
+func (r *seriesTestRows) Close() error {
+	r.closed = true
+	if r.mode == "close" {
+		return errInjectedRows
+	}
+	return nil
+}
+func (r *seriesTestRows) Next(dest []driver.Value) error {
+	if r.next == 0 {
+		r.next++
+		copy(dest, r.values)
+		return nil
+	}
+	if r.mode == "iteration" {
+		return errInjectedRows
+	}
+	return io.EOF
+}
+
+func TestListSeriesResultSetFailures(t *testing.T) {
+	t.Parallel()
+	for _, target := range []int{0, 1} {
+		for _, mode := range []string{"scan", "iteration", "close"} {
+			t.Run([]string{"series", "occurrence"}[target]+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				checkSeriesResultFailure(t, target, mode)
+			})
+		}
+	}
+}
+
+func checkSeriesResultFailure(t *testing.T, target int, mode string) {
+	t.Helper()
+	sets := [2]*seriesTestRows{
+		{values: []driver.Value{"series", "UTC", int64(0), "active"}},
+		{values: []driver.Value{"id", int64(123), int64(17), int64(0), "text", "2027-01-02T09:00:00Z", "pending", int64(0), int64(0), "", "series"}},
+	}
+	sets[target].mode = mode
+	if mode == "scan" {
+		sets[target].values[2] = "invalid integer"
+	}
+	db := sql.OpenDB(&seriesRowsConnector{sets: sets})
+	t.Cleanup(func() { _ = db.Close() })
+	items, err := (&Store{db: db}).ListSeries(context.Background(), Owner{123, 17})
+	if err == nil || items != nil {
+		t.Fatalf("items=%v err=%v", items, err)
+	}
+	if mode != "scan" && !errors.Is(err, errInjectedRows) {
+		t.Fatalf("wrong error: %v", err)
+	}
+	if !sets[target].closed || (target == 1 && !sets[0].closed) {
+		t.Fatalf("rows not closed: %+v", sets)
 	}
 }
