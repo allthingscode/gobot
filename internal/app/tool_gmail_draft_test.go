@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/allthingscode/gobot/internal/agent"
 	"github.com/allthingscode/gobot/internal/bot"
@@ -183,6 +184,41 @@ func TestDraftFreshApproval(t *testing.T) {
 	if fake.writes != 2 {
 		t.Fatalf("writes=%d", fake.writes)
 	}
+}
+
+func TestDraftAuthorizationConsumed(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("changed=%v", changed), func(t *testing.T) {
+			fake := &draftFake{change: changed}
+			msg, err := fake.GetMessage(context.Background(), "abc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err := google.ValidateReplySource(msg, "abc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			auth := &draftAuthorization{service: fake, source: source, body: "reply", session: "telegram:123", approved: true}
+			ctx := context.WithValue(context.Background(), draftAuthorizationKey{}, auth)
+			tool := &draftReplyTool{}
+			_, err = tool.Execute(ctx, auth.session, "", nil)
+			if (err != nil) != changed {
+				t.Fatalf("first execution: %v", err)
+			}
+			reads, writes := fake.reads, fake.writes
+			_, err = tool.Execute(ctx, auth.session, "", nil)
+			if !errors.Is(err, agent.ErrToolDenied) || fake.reads != reads || fake.writes != writes || writes != 1-btoi(changed) {
+				t.Fatalf("second execution: err=%v reads=%d writes=%d", err, fake.reads, fake.writes)
+			}
+		})
+	}
+}
+
+func btoi(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 func TestDraftDeadline(t *testing.T) {
