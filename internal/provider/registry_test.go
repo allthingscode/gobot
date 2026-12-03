@@ -75,7 +75,7 @@ func TestRegistry_ListSorted(t *testing.T) {
 	}
 }
 
-//nolint:gocognit // Keep cross-owner setup and provider identity assertions together.
+//nolint:gocognit // Constructed and zero-value registries each check duplicate handling, lookup, and independent sorted lists.
 func TestRegistry_IndependentOwners(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -116,7 +116,7 @@ func TestRegistry_IndependentOwners(t *testing.T) {
 	}
 }
 
-//nolint:gocognit // Keep cross-owner setup and provider identity assertions together.
+//nolint:gocognit // Concurrent registrations in two registries combine lookup and sorted-list checks with final count assertions.
 func TestRegistry_ConcurrentOwners(t *testing.T) {
 	t.Parallel()
 	registries := []*Registry{NewRegistry(), NewRegistry()}

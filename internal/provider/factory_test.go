@@ -180,7 +180,7 @@ func routingTestConfig(defaultProvider, managerProvider string) *config.Config {
 	}
 }
 
-//nolint:gocognit // Keep cross-owner setup and provider identity assertions together.
+//nolint:gocognit // Both factory configurations check initialization, repeat registration, registry retention, and provider independence.
 func TestFactory_IndependentRegistries(t *testing.T) {
 	t.Parallel()
 	factories := []*Factory{

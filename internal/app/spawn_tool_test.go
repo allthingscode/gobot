@@ -156,7 +156,7 @@ func TestDefaultSpecialistPrompt(t *testing.T) {
 	}
 }
 
-//nolint:gocognit // Keep cross-owner setup and provider identity assertions together.
+//nolint:gocognit // Nested owner and resolver cases check specialist selection and parent fallback through execution.
 func TestSpawnTool_IndependentSpecialistOwners(t *testing.T) {
 	t.Parallel()
 	for _, owner := range []string{"owner-a", "owner-b"} {

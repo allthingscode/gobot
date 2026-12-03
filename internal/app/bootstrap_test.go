@@ -213,7 +213,7 @@ func TestAgentRunner_SetTools(t *testing.T) {
 	}
 }
 
-//nolint:gocognit // Keep cross-owner setup and provider identity assertions together.
+//nolint:gocognit // Default, prefix, and routing cases each compare two stacks, their resolvers, and cleanup isolation.
 func TestBuildAgentStack_IndependentOwners(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
