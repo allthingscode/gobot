@@ -50,7 +50,7 @@ func TestCompleteTask_Success(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// completeTaskWithClient needs a real bearer token â€” we bypass auth by
+	// completeTaskWithClient needs a real bearer token — we bypass auth by
 	// calling apiPatch directly with a fake token against our mock server.
 	var dest struct{}
 	err := apiPatch(context.Background(), "fake-token", srv.URL+"/lists/@default/tasks/task-1",

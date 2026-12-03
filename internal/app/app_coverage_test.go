@@ -812,11 +812,11 @@ func TestExtractText_Nil(t *testing.T) {
 }
 
 func TestExtractText_StringContent(t *testing.T) {
-	s := "hello" //nolint:goconst // shared test string; extracting crosses file boundaries
+	s := testHello
 	msg := agentctx.StrategicMessage{
 		Content: &agentctx.MessageContent{Str: &s},
 	}
-	if got := ExtractText(msg); got != "hello" {
+	if got := ExtractText(msg); got != testHello {
 		t.Errorf("expected 'hello', got %q", got)
 	}
 }

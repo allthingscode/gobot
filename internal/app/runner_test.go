@@ -19,6 +19,8 @@ import (
 	"github.com/allthingscode/gobot/internal/resilience"
 )
 
+const testHello = "hello"
+
 func TestRunner_EnforcesToolIterationLimit(t *testing.T) {
 	t.Parallel()
 	name := "test_tool"
@@ -93,7 +95,7 @@ func (m *iterLimitMockTool) Execute(_ context.Context, _, _ string, _ map[string
 
 func TestExtractText(t *testing.T) {
 	t.Parallel()
-	s1 := "hello"
+	s1 := testHello
 	tests := []struct {
 		name string
 		msg  agentctx.StrategicMessage
@@ -104,14 +106,14 @@ func TestExtractText(t *testing.T) {
 			msg: agentctx.StrategicMessage{
 				Content: &agentctx.MessageContent{Str: &s1},
 			},
-			want: "hello",
+			want: testHello,
 		},
 		{
 			name: "multiple text items",
 			msg: agentctx.StrategicMessage{
 				Content: &agentctx.MessageContent{
 					Items: []agentctx.ContentItem{
-						{Text: &agentctx.TextContent{Text: "hello"}},
+						{Text: &agentctx.TextContent{Text: testHello}},
 						{Text: &agentctx.TextContent{Text: " "}},
 						{Text: &agentctx.TextContent{Text: "world"}},
 					},
@@ -153,9 +155,9 @@ func TestTruncateToolResult(t *testing.T) {
 		},
 		{
 			name:     "under limit",
-			result:   "hello",
+			result:   testHello,
 			maxBytes: 10,
-			want:     "hello",
+			want:     testHello,
 		},
 		{
 			name:     "exactly at limit",
