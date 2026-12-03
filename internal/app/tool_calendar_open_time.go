@@ -29,24 +29,12 @@ func (t *findPrimaryOpenTimeTool) Declaration() provider.ToolDeclaration {
 	return provider.ToolDeclaration{Name: t.Name(), Parameters: agent.DeriveSchema(findPrimaryOpenTimeArgs{}), Description: "Find earliest candidate slots in each free gap on the primary calendar only, as a snapshot, not a booking guarantee. Ask the user for missing times or time zone; never invent them. Window maximum is seven elapsed days."}
 }
 
-//nolint:cyclop // Validate the supported JSON numeric types before any provider call.
 func (t *findPrimaryOpenTimeTool) Execute(ctx context.Context, _, _ string, args map[string]any) (string, error) {
 	r := google.OpenTimeRequest{}
 	r.StartTime, _ = args["start_time"].(string)
 	r.EndTime, _ = args["end_time"].(string)
 	r.TimeZone, _ = args["time_zone"].(string)
-	switch v := args["duration_minutes"].(type) {
-	case int:
-		r.DurationMinutes = v
-	case int64:
-		if v >= 1 && v <= 10080 {
-			r.DurationMinutes = int(v)
-		}
-	case float64:
-		if v >= 1 && v <= 10080 && math.Trunc(v) == v {
-			r.DurationMinutes = int(v)
-		}
-	}
+	r.DurationMinutes = openTimeDuration(args["duration_minutes"])
 	if _, _, _, err := google.ValidateOpenTimeRequest(r); err != nil {
 		return "", fmt.Errorf("find primary calendar open time: %w", err)
 	}
@@ -59,4 +47,20 @@ func (t *findPrimaryOpenTimeTool) Execute(ctx context.Context, _, _ string, args
 		return "", fmt.Errorf("encode calendar availability: %w", err)
 	}
 	return string(data), nil
+}
+
+func openTimeDuration(value any) int {
+	switch v := value.(type) {
+	case int:
+		return v
+	case int64:
+		if v >= 1 && v <= 10080 {
+			return int(v)
+		}
+	case float64:
+		if v >= 1 && v <= 10080 && math.Trunc(v) == v {
+			return int(v)
+		}
+	}
+	return 0
 }

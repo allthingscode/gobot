@@ -43,10 +43,8 @@ func (s *Store) Claim(ctx context.Context, now time.Time) (Reminder, bool, error
 }
 
 // Finish commits the result of a claimed attempt. failure is a safe code, never remote text.
-//
-//nolint:cyclop // Validate the permitted outcomes before the conditional durable update.
 func (s *Store) Finish(ctx context.Context, r Reminder, state State, failure string, now time.Time) error {
-	if (r.SeriesID != "" && state == Pending) || (state != Pending && state != Delivered && state != Failed && (r.SeriesID == "" || state != Uncertain)) {
+	if !validFinishState(r.SeriesID, state) {
 		return errors.New("reminder: invalid finish state")
 	}
 	var finished any
@@ -67,6 +65,13 @@ func (s *Store) Finish(ctx context.Context, r Reminder, state State, failure str
 		return errors.New("reminder: claimed record changed before finish")
 	}
 	return nil
+}
+
+func validFinishState(seriesID string, state State) bool {
+	if seriesID != "" && state == Pending {
+		return false
+	}
+	return state == Pending || state == Delivered || state == Failed || (seriesID != "" && state == Uncertain)
 }
 
 // Prune removes only terminal records older than 30 days.

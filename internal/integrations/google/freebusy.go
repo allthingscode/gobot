@@ -43,9 +43,7 @@ func parseStrictRFC3339(value string) (time.Time, error) {
 }
 
 // ValidateOpenTimeRequest validates all inputs before authentication.
-//
-//nolint:cyclop,gocritic // Each boundary condition is checked before authentication.
-func ValidateOpenTimeRequest(r OpenTimeRequest) (time.Time, time.Time, *time.Location, error) {
+func ValidateOpenTimeRequest(r OpenTimeRequest) (startTime, endTime time.Time, location *time.Location, validationErr error) {
 	if r.TimeZone == "" || r.TimeZone == "Local" {
 		return time.Time{}, time.Time{}, nil, fmt.Errorf("time_zone must be an IANA location")
 	}
@@ -61,18 +59,25 @@ func ValidateOpenTimeRequest(r OpenTimeRequest) (time.Time, time.Time, *time.Loc
 	if err != nil {
 		return time.Time{}, time.Time{}, nil, fmt.Errorf("invalid end_time: %w", err)
 	}
+	if err := validateOpenTimeWindow(r, start, end, loc); err != nil {
+		return time.Time{}, time.Time{}, nil, err
+	}
+	return start, end, loc, nil
+}
+
+func validateOpenTimeWindow(r OpenTimeRequest, start, end time.Time, loc *time.Location) error {
 	_, so := start.Zone()
 	_, sl := start.In(loc).Zone()
 	_, eo := end.Zone()
 	_, el := end.In(loc).Zone()
 	if so != sl || eo != el {
-		return time.Time{}, time.Time{}, nil, fmt.Errorf("endpoint offset does not match time_zone")
+		return fmt.Errorf("endpoint offset does not match time_zone")
 	}
 	window := end.Sub(start)
 	if !end.After(start) || window > 7*24*time.Hour || r.DurationMinutes < 1 || r.DurationMinutes > 10080 || time.Duration(r.DurationMinutes)*time.Minute > window {
-		return time.Time{}, time.Time{}, nil, fmt.Errorf("invalid window or duration")
+		return fmt.Errorf("invalid window or duration")
 	}
-	return start, end, loc, nil
+	return nil
 }
 
 // FindPrimaryOpenTime queries a snapshot of primary-calendar availability.
@@ -95,7 +100,6 @@ type freeBusyResponse struct {
 }
 type timeInterval struct{ start, end time.Time }
 
-//nolint:gocognit,cyclop // Validate the complete provider response before producing slots.
 func findPrimaryOpenTime(ctx context.Context, root string, r OpenTimeRequest, client *http.Client, auth func(context.Context, string, *http.Client) (string, error)) (OpenTimeResult, error) {
 	start, end, loc, err := ValidateOpenTimeRequest(r)
 	if err != nil {
@@ -113,31 +117,25 @@ func findPrimaryOpenTime(ctx context.Context, root string, r OpenTimeRequest, cl
 	if err := ctx.Err(); err != nil {
 		return OpenTimeResult{}, fmt.Errorf("calendar availability: %w", err)
 	}
+	intervals, err := validateBusyResponse(response, start, end)
+	if err != nil {
+		return OpenTimeResult{}, err
+	}
+	sort.Slice(intervals, func(i, j int) bool { return intervals[i].start.Before(intervals[j].start) })
+	return selectOpenSlots(r, intervals, start, end, loc), nil
+}
+
+func validateBusyResponse(response freeBusyResponse, start, end time.Time) ([]timeInterval, error) {
 	responseMin, e1 := parseStrictRFC3339(response.TimeMin)
 	responseMax, e2 := parseStrictRFC3339(response.TimeMax)
 	primary := response.Calendars["primary"]
 	if e1 != nil || e2 != nil || !responseMin.Equal(start) || !responseMax.Equal(end) || len(response.Groups) != 0 || len(response.Calendars) != 1 || primary == nil || primary.Busy == nil || len(primary.Errors) != 0 {
-		return OpenTimeResult{}, fmt.Errorf("calendar availability: incomplete or invalid FreeBusy response")
+		return nil, fmt.Errorf("calendar availability: incomplete or invalid FreeBusy response")
 	}
-	intervals := make([]timeInterval, 0, len(*primary.Busy))
-	for _, b := range *primary.Busy {
-		a, e1 := parseStrictRFC3339(b.Start)
-		z, e2 := parseStrictRFC3339(b.End)
-		if e1 != nil || e2 != nil || !z.After(a) {
-			return OpenTimeResult{}, fmt.Errorf("calendar availability: invalid busy interval")
-		}
-		if !z.After(start) || !a.Before(end) {
-			continue
-		}
-		if a.Before(start) {
-			a = start
-		}
-		if z.After(end) {
-			z = end
-		}
-		intervals = append(intervals, timeInterval{a, z})
-	}
-	sort.Slice(intervals, func(i, j int) bool { return intervals[i].start.Before(intervals[j].start) })
+	return parseBusyIntervals(*primary.Busy, start, end)
+}
+
+func selectOpenSlots(r OpenTimeRequest, intervals []timeInterval, start, end time.Time, loc *time.Location) OpenTimeResult {
 	result := OpenTimeResult{OpenTimeRequest: r, Slots: []OpenTimeSlot{}}
 	duration := time.Duration(r.DurationMinutes) * time.Minute
 	add := func(a, b time.Time) {
@@ -160,5 +158,27 @@ func findPrimaryOpenTime(ctx context.Context, root string, r OpenTimeRequest, cl
 		}
 	}
 	add(cursor, end)
-	return result, nil
+	return result
+}
+
+func parseBusyIntervals(busy []busyInterval, start, end time.Time) ([]timeInterval, error) {
+	intervals := make([]timeInterval, 0, len(busy))
+	for _, b := range busy {
+		a, e1 := parseStrictRFC3339(b.Start)
+		z, e2 := parseStrictRFC3339(b.End)
+		if e1 != nil || e2 != nil || !z.After(a) {
+			return nil, fmt.Errorf("calendar availability: invalid busy interval")
+		}
+		if !z.After(start) || !a.Before(end) {
+			continue
+		}
+		if a.Before(start) {
+			a = start
+		}
+		if z.After(end) {
+			z = end
+		}
+		intervals = append(intervals, timeInterval{a, z})
+	}
+	return intervals, nil
 }

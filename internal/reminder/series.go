@@ -52,8 +52,6 @@ CREATE INDEX reminders_finished ON reminders(finished_ms);`)
 }
 
 // weeklyTimes resolves every local occurrence before any database write.
-//
-//nolint:gocognit,cyclop // All local dates must be validated together before committing the series.
 func weeklyTimes(first, zone string, count int, end string, now time.Time) ([]time.Time, error) {
 	loc, err := time.LoadLocation(zone)
 	if err != nil || zone == "" || zone == "Local" {
@@ -63,55 +61,11 @@ func weeklyTimes(first, zone string, count int, end string, now time.Time) ([]ti
 	if err != nil {
 		return nil, fmt.Errorf("reminder: invalid local time (use YYYY-MM-DDTHH:MM:SS): %w", err)
 	}
-	if (count == 0) == (end == "") || count < 0 || count > 52 {
-		return nil, errors.New("reminder: specify count 1..52 or an inclusive end date")
+	endDate, err := validateSeriesBounds(count, end)
+	if err != nil {
+		return nil, err
 	}
-	var endDate time.Time
-	if end != "" {
-		endDate, err = time.Parse("2006-01-02", end)
-		if err != nil {
-			return nil, fmt.Errorf("reminder: invalid end date: %w", err)
-		}
-	}
-	times := make([]time.Time, 0, 52)
-	for i := 0; i < 53; i++ {
-		w := wall.AddDate(0, 0, 7*i)
-		if end != "" && w.Format("2006-01-02") > endDate.Format("2006-01-02") {
-			break
-		}
-		if count > 0 && i >= count {
-			break
-		}
-		if i == 52 {
-			return nil, errors.New("reminder: series exceeds 52 occurrences")
-		}
-		// Collect the offsets surrounding the local date, then independently verify each candidate.
-		offsets := map[int]bool{}
-		for d := -72; d <= 72; d++ {
-			_, off := w.Add(time.Duration(d) * time.Hour).In(loc).Zone()
-			offsets[off] = true
-		}
-		var resolved time.Time
-		matches := 0
-		for off := range offsets {
-			candidate := w.Add(-time.Duration(off) * time.Second).In(loc)
-			if candidate.Format("2006-01-02T15:04:05") == w.Format("2006-01-02T15:04:05") {
-				resolved = candidate
-				matches++
-			}
-		}
-		if matches != 1 {
-			return nil, errors.New("reminder: a weekly local time is ambiguous or nonexistent")
-		}
-		if i == 0 && !resolved.After(now) {
-			return nil, errors.New("reminder: first occurrence must be in the future")
-		}
-		times = append(times, resolved)
-	}
-	if len(times) == 0 {
-		return nil, errors.New("reminder: end date precedes first occurrence")
-	}
-	return times, nil
+	return generateWeeklyTimes(wall, loc, count, end, endDate, now)
 }
 
 // CreateSeries commits all occurrences atomically.
@@ -180,8 +134,6 @@ func (s *Store) CancelSeries(ctx context.Context, owner Owner, id string, now ti
 }
 
 // ListSeries lists schedules with their next pending occurrence and retained outcomes.
-//
-//nolint:gocognit,cyclop // Both result sets must be closed and checked before returning owner-visible state.
 func (s *Store) ListSeries(ctx context.Context, owner Owner) ([]Series, error) {
 	if err := owner.Validate(); err != nil {
 		return nil, err
@@ -206,35 +158,112 @@ func (s *Store) ListSeries(ctx context.Context, owner Owner) ([]Series, error) {
 		return nil, fmt.Errorf("series rows: %w", err)
 	}
 	for i := range list {
-		rows, err = s.db.QueryContext(ctx, `SELECT `+reminderColumns+` FROM reminders WHERE series_id=? ORDER BY due_ms,id`, list[i].ID)
-		if err != nil {
-			return nil, fmt.Errorf("series occurrences: %w", err)
-		}
-		for rows.Next() {
-			r, e := scanReminder(rows)
-			if e != nil {
-				_ = rows.Close()
-				return nil, e
-			}
-			if r.State == Pending && list[i].Next == nil {
-				d := r.Due
-				list[i].Next = &d
-			}
-			if r.State == Dispatching {
-				list[i].InFlight = true
-			}
-			if r.State == Skipped || r.State == Failed || r.State == Uncertain {
-				list[i].Outcomes = append(list[i].Outcomes, r)
-			}
-		}
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return nil, fmt.Errorf("series occurrence rows: %w", err)
-		}
-		if list[i].State == "active" && list[i].Next == nil && !list[i].InFlight {
-			list[i].State = "completed"
+		if err := s.enrichSeries(ctx, &list[i]); err != nil {
+			return nil, err
 		}
 	}
 	return list, nil
+}
+
+func resolveWeeklyTime(w time.Time, loc *time.Location) (time.Time, error) {
+	// Collect the offsets surrounding the local date, then independently verify each candidate.
+	offsets := map[int]bool{}
+	for d := -72; d <= 72; d++ {
+		_, off := w.Add(time.Duration(d) * time.Hour).In(loc).Zone()
+		offsets[off] = true
+	}
+	var resolved time.Time
+	matches := 0
+	for off := range offsets {
+		candidate := w.Add(-time.Duration(off) * time.Second).In(loc)
+		if candidate.Format("2006-01-02T15:04:05") == w.Format("2006-01-02T15:04:05") {
+			resolved = candidate
+			matches++
+		}
+	}
+	if matches != 1 {
+		return time.Time{}, errors.New("reminder: a weekly local time is ambiguous or nonexistent")
+	}
+	return resolved, nil
+}
+
+func (s *Store) enrichSeries(ctx context.Context, item *Series) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+reminderColumns+` FROM reminders WHERE series_id=? ORDER BY due_ms,id`, item.ID)
+	if err != nil {
+		return fmt.Errorf("series occurrences: %w", err)
+	}
+	for rows.Next() {
+		r, e := scanReminder(rows)
+		if e != nil {
+			_ = rows.Close()
+			return e
+		}
+		addSeriesOccurrence(item, r)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return fmt.Errorf("series occurrence rows: %w", err)
+	}
+	if item.State == "active" && item.Next == nil && !item.InFlight {
+		item.State = "completed"
+	}
+	return nil
+}
+
+func validateSeriesBounds(count int, end string) (time.Time, error) {
+	if (count == 0) == (end == "") || count < 0 || count > 52 {
+		return time.Time{}, errors.New("reminder: specify count 1..52 or an inclusive end date")
+	}
+	var endDate time.Time
+	var err error
+	if end != "" {
+		endDate, err = time.Parse("2006-01-02", end)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("reminder: invalid end date: %w", err)
+		}
+	}
+	return endDate, nil
+}
+
+func addSeriesOccurrence(item *Series, r Reminder) {
+	if r.State == Pending && item.Next == nil {
+		d := r.Due
+		item.Next = &d
+	}
+	if r.State == Dispatching {
+		item.InFlight = true
+	}
+	if r.State == Skipped || r.State == Failed || r.State == Uncertain {
+		item.Outcomes = append(item.Outcomes, r)
+	}
+}
+
+func generateWeeklyTimes(wall time.Time, loc *time.Location, count int, end string, endDate, now time.Time) ([]time.Time, error) {
+	times := make([]time.Time, 0, 52)
+	for i := 0; i < 53; i++ {
+		w := wall.AddDate(0, 0, 7*i)
+		if pastSeriesBounds(w, i, count, end, endDate) {
+			break
+		}
+		if i == 52 {
+			return nil, errors.New("reminder: series exceeds 52 occurrences")
+		}
+		resolved, err := resolveWeeklyTime(w, loc)
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 && !resolved.After(now) {
+			return nil, errors.New("reminder: first occurrence must be in the future")
+		}
+		times = append(times, resolved)
+	}
+	if len(times) == 0 {
+		return nil, errors.New("reminder: end date precedes first occurrence")
+	}
+	return times, nil
+}
+
+func pastSeriesBounds(w time.Time, i, count int, end string, endDate time.Time) bool {
+	return (end != "" && w.Format("2006-01-02") > endDate.Format("2006-01-02")) || (count > 0 && i >= count)
 }

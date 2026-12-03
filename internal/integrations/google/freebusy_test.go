@@ -34,6 +34,7 @@ func TestFreeBusy(t *testing.T) {
 		{"merge and exact fit", response(`[{"start":"2026-01-01T02:00:00Z","end":"2026-01-01T03:00:00Z"},{"start":"2026-01-01T00:30:00Z","end":"2026-01-01T01:00:00Z"},{"start":"2026-01-01T01:00:00Z","end":"2026-01-01T02:00:00Z"}]`), 1, false},
 		{"null", response(`null`), 0, true}, {"missing", `{"timeMin":"2026-01-01T00:00:00Z","timeMax":"2026-01-01T04:00:00Z","calendars":{"primary":{}}}`, 0, true},
 		{"bad interval", response(`[{"start":"2026-01-01T02:00:00Z","end":"2026-01-01T01:00:00Z"}]`), 0, true}, {"bad json", `{`, 0, true},
+		{"valid then invalid interval", response(`[{"start":"2026-01-01T01:00:00Z","end":"2026-01-01T02:00:00Z"},{"start":"bad","end":"2026-01-01T03:00:00Z"}]`), 0, true},
 		{"wrong window", strings.Replace(response(`[]`), "04:00:00Z", "03:00:00Z", 1), 0, true}, {"errors", `{"timeMin":"2026-01-01T00:00:00Z","timeMax":"2026-01-01T04:00:00Z","calendars":{"primary":{"busy":[],"errors":[{}]}}}`, 0, true},
 		{"extra", `{"timeMin":"2026-01-01T00:00:00Z","timeMax":"2026-01-01T04:00:00Z","calendars":{"primary":{"busy":[]},"other":{"busy":[]}}}`, 0, true},
 	}
@@ -57,7 +58,7 @@ func TestFreeBusy(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
 			})}
 			got, err := findPrimaryOpenTime(context.Background(), "", request, client, func(context.Context, string, *http.Client) (string, error) { return freeBusyTestToken, nil })
-			if (err != nil) != tc.fail || (!tc.fail && len(got.Slots) != tc.want) {
+			if (err != nil) != tc.fail || (!tc.fail && len(got.Slots) != tc.want) || (tc.fail && got.Slots != nil) {
 				t.Fatalf("result %+v error %v", got, err)
 			}
 		})
