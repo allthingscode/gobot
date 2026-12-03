@@ -106,11 +106,8 @@ pwsh -ExecutionPolicy Bypass -File ".crucible/powershell/crucible-status.ps1" -D
 
 5. **Manually merge anything flagged.** For each `needs-merge` item, compare your local file against upstream HEAD, then edit the adopter file by hand. Resolve `review-removal` items too. Rerun the update with `-Mode auto-safe -MarkMerged` followed by the merged bundle-relative paths, for example `-MarkMerged 'powershell/tool.ps1'`. For multiple paths with `pwsh -File`, pass a comma-separated string such as `-MarkMerged 'powershell/tool.ps1,docs/guide.md'`. The updater records their new baselines and advances the stamp once no work remains. Commit once after the update is complete.
 
-6. **Verify.** Run your bundle's test suite from your project root:
-
-   ```powershell
-   pwsh -ExecutionPolicy Bypass -File ".crucible/powershell/run-all-tests.ps1"
-   ```
+6. **Verify.** Run your project's own checks (build, tests, lint) from your project root.
+   You can also run the bundle's `.crucible/powershell/run-all-tests.ps1` there.
 
 7. **Commit.** Treat the update like any other change: review, test, commit.
 

@@ -739,12 +739,18 @@ budget_tier: "low"
         
         # Temporarily switch to a completely fresh directory without backlog/config
         $emptyTempDir = New-TestFixtureRoot -NameHint "new-handoff-cwd-fail"
+        $detached = Join-Path $emptyTempDir "detached"
+        New-Item -ItemType Directory -Path $detached | Out-Null
+        Copy-Item -LiteralPath $generator -Destination $detached
+        Copy-Item -LiteralPath (Join-Path $realRepoRoot "powershell/lib") `
+            -Destination $detached -Recurse
+        $detachedGenerator = Join-Path $detached "new-handoff.ps1"
         $origLoc = Get-Location
         Set-Location -LiteralPath $emptyTempDir
         
         try {
             $result = Invoke-ExternalCommand {
-                & (Get-PwshCommand) -NoProfile -ExecutionPolicy Bypass -File $generator `
+                & (Get-PwshCommand) -NoProfile -ExecutionPolicy Bypass -File $detachedGenerator `
                     -TaskId $taskId `
                     -Source "grooming" `
                     -Target "implementation" `
@@ -761,7 +767,7 @@ budget_tier: "low"
         if ($result.ExitCode -eq 0) {
             throw "Expected failure when ProjectRoot omitted and CWD has no backlog, but succeeded. Output: $($result.Output)"
         }
-        $derivedParent = Split-Path -Path (Split-Path -Path $generator -Parent) -Parent
+        $derivedParent = Split-Path -Path (Split-Path -Path $detachedGenerator -Parent) -Parent
         $isBundle = (Split-Path -Path $derivedParent -Leaf) -eq ".crucible"
         if ($isBundle) {
             if ((ConvertTo-NormalizedOutput $result.Output) -notmatch "not found in the bundle") {

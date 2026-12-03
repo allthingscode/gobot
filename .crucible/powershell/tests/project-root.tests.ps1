@@ -189,47 +189,55 @@ try {
     # Item 71.
     $results += Run-Test -Name "The entrypoint refuses an unrelated working directory" -Body {
         $unrelated = New-ProjectDir -Path (Join-Path $tempRoot "entrypoint-unrelated")
-        $entrypoint = Join-Path $REPO_ROOT "powershell/crucible.ps1"
+        $detached = Join-Path $tempRoot "bare-entrypoint"
+        Copy-Item -LiteralPath (Join-Path $REPO_ROOT "powershell") -Destination $detached -Recurse
+        $entrypoint = Join-Path $detached "crucible.ps1"
 
-        # A child process, because the assertion is about what the entrypoint does on
-        # startup - it resolves the root before it reads a single switch - and dot-sourcing
-        # it here would run the orchestrator inside the test process. Invoke-ExternalCommand
-        # rather than a bare call: this file runs under $ErrorActionPreference = "Stop", and
-        # a native command's stderr line becomes a terminating error under it. That turns
-        # every assertion below into an exception thrown before any of them is reached - the
-        # test still fails, but on the child's choice of stream rather than on its output.
-        Push-Location $unrelated
-        try {
-            $result = Invoke-ExternalCommand -Command { & (Get-PwshCommand) -NoProfile -ExecutionPolicy Bypass -File $entrypoint -Health -Quiet }
-        } finally {
-            Pop-Location
-        }
-        $exit = $result.ExitCode
-        $joined = $result.Output
+        $project = New-ProjectDir -Path (Join-Path $tempRoot "entrypoint-project") -WithConfig
+        $bundle = Join-Path $project ".crucible"
+        Copy-Item -LiteralPath (Join-Path $REPO_ROOT "powershell") -Destination $bundle -Recurse
+        $installedEntrypoint = Join-Path $bundle "powershell/crucible.ps1"
+        foreach ($entrypoint in @($entrypoint, $installedEntrypoint)) {
+            # A child process, because the assertion is about what the entrypoint does on
+            # startup - it resolves the root before it reads a single switch - and dot-sourcing
+            # it here would run the orchestrator inside the test process. Invoke-ExternalCommand
+            # rather than a bare call: this file runs under $ErrorActionPreference = "Stop", and
+            # a native command's stderr line becomes a terminating error under it. That turns
+            # every assertion below into an exception thrown before any of them is reached - the
+            # test still fails, but on the child's choice of stream rather than on its output.
+            Push-Location $unrelated
+            try {
+                $result = Invoke-ExternalCommand -Command { & (Get-PwshCommand) -NoProfile -ExecutionPolicy Bypass -File $entrypoint -Health -Quiet }
+            } finally {
+                Pop-Location
+            }
+            $exit = $result.ExitCode
+            $joined = $result.Output
 
-        $scriptRoot = Split-Path -Path $entrypoint -Parent
-        $derivedParent = Split-Path -Path $scriptRoot -Parent
-        if ((Split-Path -Path $derivedParent -Leaf) -eq ".crucible") {
-            $derivedParent = Split-Path -Path $derivedParent -Parent
-        }
-        $derivedRoot = (Resolve-Path -LiteralPath $derivedParent).Path
-        $scriptLivesInProject = Test-CrucibleProjectRoot -Path $derivedRoot
+            $scriptRoot = Split-Path -Path $entrypoint -Parent
+            $derivedParent = Split-Path -Path $scriptRoot -Parent
+            if ((Split-Path -Path $derivedParent -Leaf) -eq ".crucible") {
+                $derivedParent = Split-Path -Path $derivedParent -Parent
+            }
+            $derivedRoot = (Resolve-Path -LiteralPath $derivedParent).Path
+            $scriptLivesInProject = Test-CrucibleProjectRoot -Path $derivedRoot
 
-        if ($scriptLivesInProject) {
-            Assert-Result -Name "finds the enclosing project" -Condition ($exit -eq 0) -FailureMessage ("the entrypoint lives under an adopter .crucible, so a cwd change must not hide that project. Exit code " + $exit + ". Output: " + $joined)
-        } else {
-            Assert-Result -Name "refused rather than guessed" -Condition ($exit -ne 0) -FailureMessage ("the entrypoint accepted a working directory that is not a project. Exit code " + $exit + ". Output: " + $joined)
-            Assert-Result -Name "the refusal names -ProjectRoot" -Condition ($joined -match '\-ProjectRoot') -FailureMessage ("the operator has to be told which parameter to pass. Output: " + $joined)
-            # An unhandled exception exits non-zero and carries the same message, so both
-            # assertions above pass against a script that merely crashed. These two are the
-            # difference between a refusal and a stack trace: the "Error: " prefix exists only
-            # on the reported path, and FullyQualifiedErrorId only on the thrown one. Checking
-            # for a stack trace by shape is what does not work - PowerShell renders an unhandled
-            # throw from a script as "At <path>:<line> char:<col>", not the "At line:N char:N"
-            # of the console, and a regex written for the console form matches neither and
-            # passes against both.
-            Assert-Result -Name "it is reported rather than thrown" -Condition ($joined -match '(?m)^Error: ') -FailureMessage ("the refusal did not come out through this entrypoint's own error reporting. Output: " + $joined)
-            Assert-Result -Name "with no exception machinery in the operator's face" -Condition ($joined -notmatch 'FullyQualifiedErrorId|CategoryInfo') -FailureMessage ("the refusal reached the operator as an unhandled exception. Output: " + $joined)
+            if ($scriptLivesInProject) {
+                Assert-Result -Name "finds the enclosing project" -Condition ($exit -eq 0) -FailureMessage ("the entrypoint lives under an adopter .crucible, so a cwd change must not hide that project. Exit code " + $exit + ". Output: " + $joined)
+            } else {
+                Assert-Result -Name "refused rather than guessed" -Condition ($exit -ne 0) -FailureMessage ("the entrypoint accepted a working directory that is not a project. Exit code " + $exit + ". Output: " + $joined)
+                Assert-Result -Name "the refusal names -ProjectRoot" -Condition ($joined -match '\-ProjectRoot') -FailureMessage ("the operator has to be told which parameter to pass. Output: " + $joined)
+                # An unhandled exception exits non-zero and carries the same message, so both
+                # assertions above pass against a script that merely crashed. These two are the
+                # difference between a refusal and a stack trace: the "Error: " prefix exists only
+                # on the reported path, and FullyQualifiedErrorId only on the thrown one. Checking
+                # for a stack trace by shape is what does not work - PowerShell renders an unhandled
+                # throw from a script as "At <path>:<line> char:<col>", not the "At line:N char:N"
+                # of the console, and a regex written for the console form matches neither and
+                # passes against both.
+                Assert-Result -Name "it is reported rather than thrown" -Condition ($joined -match '(?m)^Error: ') -FailureMessage ("the refusal did not come out through this entrypoint's own error reporting. Output: " + $joined)
+                Assert-Result -Name "with no exception machinery in the operator's face" -Condition ($joined -notmatch 'FullyQualifiedErrorId|CategoryInfo') -FailureMessage ("the refusal reached the operator as an unhandled exception. Output: " + $joined)
+            }
         }
     }
 

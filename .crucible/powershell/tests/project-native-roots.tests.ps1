@@ -17,6 +17,9 @@ function Save-RootFixtureConfig($Content) {
     & git -C $project commit --quiet --allow-empty -m 'fixture config'
 }
 try {
+    $detached = Join-Path $root 'detached'
+    New-Item -ItemType Directory -Path $detached | Out-Null
+    Copy-Item -LiteralPath (Join-Path $frameworkRoot 'powershell') -Destination $detached -Recurse
     $project = Join-Path $root 'project'
     $config = [IO.File]::ReadAllText((Join-Path $frameworkRoot 'templates/project/.crucible/config.yaml'))
     $config = $config.Replace('replace-with-project-quick-test-command', 'Write-Output inert').Replace('replace-with-project-full-test-command', 'Write-Output inert')
@@ -191,11 +194,11 @@ function New-PSDrive {
             $REPO_ROOT = 'Item334:/project'
             Assert-Result 'config REPO_ROOT default' ((Resolve-ConfigProjectRoot) -ceq $project) 'alias retained'
             Assert-Result 'None REPO_ROOT default' ((Resolve-ConfigProjectRoot -PathResolution None) -ceq $REPO_ROOT) 'spelling changed'
-            Assert-Result 'project CWD' ((Resolve-CrucibleProjectRoot '' (Join-Path $frameworkRoot 'powershell')) -ceq $project) 'wrong project'
+            Assert-Result 'project CWD' ((Resolve-CrucibleProjectRoot '' (Join-Path $detached 'powershell')) -ceq $project) 'wrong project'
             Assert-Result 'missing config spelling' ((Resolve-ConfigProjectRoot 'Item334:/absent') -ceq 'Item334:/absent') 'missing spelling changed'
         } finally { Pop-Location }
         Save-RootFixtureConfig $checkConfig
-        $res = Invoke-ExternalCommand { & pwsh -NoProfile -NonInteractive -File $runner $frameworkRoot $root 'Item334:/project' default-checks }
+        $res = Invoke-ExternalCommand { & pwsh -NoProfile -NonInteractive -File $runner $detached $root 'Item334:/project' default-checks }
         Assert-Result 'default caller ran' ($res.ExitCode -eq 0 -and ($res.Output -join "`n") -match 'ITEM334 CHECK RAN') ($res.Output -join "`n")
     }
     foreach ($caller in @('run-isolated-checks', 'commit-checks')) {

@@ -27,6 +27,7 @@ function New-ImplementationWorktreeTestRepo {
     [System.IO.File]::WriteAllText((Join-Path $repoPath "README.md"), "fixture`n", [System.Text.UTF8Encoding]::new($false))
     git -C $repoPath add README.md
     git -C $repoPath commit -m "initial" --quiet
+    $script:REPO_ROOT = $repoPath
     return $repoPath
 }
 
@@ -265,7 +266,7 @@ try {
     # Exercise the moved setup directly, including both branch paths and reruns. TODO item 197.
     $results += Run-Test -Name "Initialize-ImplementationWorktree creates a new task branch" -Body {
         $repoPath = New-ImplementationWorktreeTestRepo -Name "new-task-repo"
-        $REPO_ROOT = $repoPath
+        $script:REPO_ROOT = $repoPath
         $wtPath = Join-Path $tempRoot "implementation-F-197-new"
         Push-Location $repoPath
         try {
@@ -278,7 +279,7 @@ try {
 
     $results += Run-Test -Name "Initialize-ImplementationWorktree reuses an existing task branch" -Body {
         $repoPath = New-ImplementationWorktreeTestRepo -Name "existing-task-repo"
-        $REPO_ROOT = $repoPath
+        $script:REPO_ROOT = $repoPath
         $wtPath = Join-Path $tempRoot "implementation-F-197-reuse"
         Push-Location $repoPath
         try {
@@ -296,7 +297,7 @@ try {
 
     $results += Run-Test -Name "Initialize-ImplementationWorktree reports an existing worktree" -Body {
         $repoPath = New-ImplementationWorktreeTestRepo -Name "existing-worktree-repo"
-        $REPO_ROOT = $repoPath
+        $script:REPO_ROOT = $repoPath
         $wtPath = Join-Path $tempRoot "implementation-F-197-exists"
         $oldQuiet = $script:Quiet
         Push-Location $repoPath

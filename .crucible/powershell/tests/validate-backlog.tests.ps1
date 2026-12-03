@@ -69,7 +69,10 @@ created_at: "2026-05-25"
 }
 
 function Invoke-Validator {
-    param([string]$BacklogPath, [string]$ProjectRoot = "")
+    param([string]$BacklogPath, [string]$ProjectRoot = "", [switch]$KeepWorkingDirectory)
+    if (-not $ProjectRoot -and -not $KeepWorkingDirectory) {
+        $ProjectRoot = Split-Path -Parent $BacklogPath
+    }
     $cmdArgs = @("-BacklogPath", $BacklogPath)
     if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
         $cmdArgs += @("-ProjectRoot", $ProjectRoot)
@@ -229,7 +232,7 @@ $summary
 $row
 "@ | Set-Content -LiteralPath $backlog -Encoding UTF8
             if ($case -eq 'fix-summary') {
-                $fixOutput = @(Invoke-ExternalCommand -AsLines { & (Get-PwshCommand) -NoProfile -ExecutionPolicy Bypass -File $SCRIPT -BacklogPath $backlog -FixSummary 2>&1 })
+                $fixOutput = @(Invoke-ExternalCommand -AsLines { & (Get-PwshCommand) -NoProfile -ExecutionPolicy Bypass -File $SCRIPT -BacklogPath $backlog -ProjectRoot $root -FixSummary 2>&1 })
                 $p2Line = @(Get-Content -LiteralPath $backlog -Encoding UTF8 | Where-Object { $_ -match '^\| \*\*P2\*\* \|' })
                 Assert-Result 'summary excludes row-less ID' ($p2Line.Count -eq 1 -and $p2Line[0] -notmatch 'B-404') ($p2Line -join "`n")
             }
@@ -309,7 +312,7 @@ $row
             $lockHandle = [System.IO.FileStream]::new($lockPath, [IO.FileMode]::OpenOrCreate,
                 [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
             $psi = [System.Diagnostics.ProcessStartInfo]::new((Get-PwshCommand))
-            foreach ($a in @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $SCRIPT, "-BacklogPath", $backlog, "-FixSummary")) { $psi.ArgumentList.Add($a) }
+            foreach ($a in @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $SCRIPT, "-BacklogPath", $backlog, "-ProjectRoot", $root, "-FixSummary")) { $psi.ArgumentList.Add($a) }
             $psi.RedirectStandardOutput = $true
             $psi.UseShellExecute = $false
             $proc = [System.Diagnostics.Process]::Start($psi)
@@ -1266,31 +1269,63 @@ R-029 discovery was archived as Resolved after filing C-001.
         $unrelated = Join-Path $tempRoot "unrelated-cwd"
         New-Item -ItemType Directory -Path $unrelated -Force | Out-Null
 
-        Push-Location $unrelated
-        try {
-            $outputLines = @(Invoke-ExternalCommand -AsLines { & (Get-PwshCommand) -NoProfile -ExecutionPolicy Bypass -File $SCRIPT 2>&1 })
-            $exitCode = $LASTEXITCODE
-        } finally {
-            Pop-Location
-        }
-        $output = ($outputLines -join "`n")
+        $detached = Join-Path $tempRoot "bare-validator/powershell"
+        New-Item -ItemType Directory -Path $detached -Force | Out-Null
+        Copy-Item -LiteralPath $SCRIPT -Destination $detached
+        Copy-Item -LiteralPath (Join-Path $REPO_ROOT "powershell/lib") -Destination $detached -Recurse
+        $bareScript = Join-Path $detached "validate-backlog.ps1"
 
-        $scriptRoot = Split-Path -Path $SCRIPT -Parent
-        $derivedParent = Split-Path -Path $scriptRoot -Parent
-        if ((Split-Path -Path $derivedParent -Leaf) -eq ".crucible") {
-            $derivedParent = Split-Path -Path $derivedParent -Parent
-        }
-        $derivedRoot = (Resolve-Path -LiteralPath $derivedParent).Path
-        $scriptLivesInProject = (Test-Path -LiteralPath (Join-Path $derivedRoot ".crucible/config.yaml")) -or
-            (Test-Path -LiteralPath (Join-Path $derivedRoot ".crucible/backlog"))
+        $project = Join-Path $tempRoot "validator-project"
+        $bundle = Join-Path $project ".crucible"
+        $scripts = Join-Path $bundle "powershell"
+        New-Item -ItemType Directory -Path $scripts, (Join-Path $bundle "backlog") -Force |
+            Out-Null
+        Copy-Item -LiteralPath $SCRIPT -Destination $scripts
+        Copy-Item -LiteralPath (Join-Path $REPO_ROOT "powershell/lib") -Destination $scripts -Recurse
+        [IO.File]::WriteAllText((Join-Path $bundle "config.yaml"), "crucible_root: .crucible`n")
+        $fixtureBacklog = @'
+# Backlog
 
-        if ($scriptLivesInProject) {
-            Assert-Result -Name "finds the enclosing project" -Condition ($exitCode -eq 0) -FailureMessage ("the script lives under an adopter .crucible, so a cwd change must not hide that project. Expected exit 0, got " + $exitCode + ". Output: " + $output)
-        } else {
-            Assert-Result -Name "refuses to run" -Condition ($exitCode -ne 0) -FailureMessage ("expected a non-zero exit, got " + $exitCode + ". Output: " + $output)
-            Assert-Result -Name "names -ProjectRoot" -Condition ($output -match '\-ProjectRoot') -FailureMessage ("the failure has to name the parameter the caller must pass. Output: " + $output)
+## Priority Summary
+| Priority | Active Count | Item IDs |
+|---|---|---|
+| **P0** | 0 | - |
+| **P1** | 0 | - |
+| **P2** | 0 | - |
+| **P3** | 0 | - |
+
+## Active Items
+| ID | Priority | Status | Title | Target |
+|---|---|---|---|---|
+'@
+        [IO.File]::WriteAllText((Join-Path $bundle "backlog/BACKLOG.md"), $fixtureBacklog)
+        foreach ($bareScript in @($bareScript, (Join-Path $scripts "validate-backlog.ps1"))) {
+            Push-Location $unrelated
+            try {
+                $outputLines = @(Invoke-ExternalCommand -AsLines { & (Get-PwshCommand) -NoProfile -ExecutionPolicy Bypass -File $bareScript 2>&1 })
+                $exitCode = $LASTEXITCODE
+            } finally {
+                Pop-Location
+            }
+            $output = ($outputLines -join "`n")
+
+            $scriptRoot = Split-Path -Path $bareScript -Parent
+            $derivedParent = Split-Path -Path $scriptRoot -Parent
+            if ((Split-Path -Path $derivedParent -Leaf) -eq ".crucible") {
+                $derivedParent = Split-Path -Path $derivedParent -Parent
+            }
+            $derivedRoot = (Resolve-Path -LiteralPath $derivedParent).Path
+            $scriptLivesInProject = (Test-Path -LiteralPath (Join-Path $derivedRoot ".crucible/config.yaml")) -or
+                (Test-Path -LiteralPath (Join-Path $derivedRoot ".crucible/backlog"))
+
+            if ($scriptLivesInProject) {
+                Assert-Result -Name "finds the enclosing project" -Condition ($exitCode -eq 0) -FailureMessage ("the script lives under an adopter .crucible, so a cwd change must not hide that project. Expected exit 0, got " + $exitCode + ". Output: " + $output)
+            } else {
+                Assert-Result -Name "refuses to run" -Condition ($exitCode -ne 0) -FailureMessage ("expected a non-zero exit, got " + $exitCode + ". Output: " + $output)
+                Assert-Result -Name "names -ProjectRoot" -Condition ($output -match '\-ProjectRoot') -FailureMessage ("the failure has to name the parameter the caller must pass. Output: " + $output)
+            }
+            Assert-Result -Name "does not report on the unrelated directory" -Condition ($output -notmatch "Backlog file not found") -FailureMessage ("it reported a missing backlog for a project nobody named, which is the defect. Output: " + $output)
         }
-        Assert-Result -Name "does not report on the unrelated directory" -Condition ($output -notmatch "Backlog file not found") -FailureMessage ("it reported a missing backlog for a project nobody named, which is the defect. Output: " + $output)
     }
 
     # -BacklogPath answers the same question explicitly, so it must keep working on its own.
@@ -1322,7 +1357,7 @@ R-029 discovery was archived as Resolved after filing C-001.
         New-Item -ItemType Directory -Path $unrelated -Force | Out-Null
         Push-Location $unrelated
         try {
-            $r = Invoke-Validator -BacklogPath $backlog
+            $r = Invoke-Validator -BacklogPath $backlog -KeepWorkingDirectory
         } finally {
             Pop-Location
         }

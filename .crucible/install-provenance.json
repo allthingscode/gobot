@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "source_commit": "a32c8ae0cd401c665e9325ef4c1b55981761f9ad",
+  "source_commit": "57affce1e642d1e7655ee6bf003cb874e660da87",
   "files": {
     "docs/agent-discovery.md": {
       "hash": "8867cdbfac9a02236c68b090a09b0a2f4b740de47caf8c00f864c58a1a9174c8",
@@ -87,8 +87,8 @@
       "base_hash": "1209d426a3b540504e78622ffcfc84fd4c5aadc7f501f18d732c3975754f03c5"
     },
     "docs/updating.md": {
-      "hash": "6f2dca4b8e830fc02a217d27440bc4982e56bac115ec2cc64930a0e447e39e7e",
-      "base_hash": "4a6562810aabefd1a8df0cd3f7707397ab6f5e495bd57c5b4388ab35590e764d"
+      "hash": "1e65a87c233666411f0f77dff8e44c64a174922fcdb610a45e3f2d4c70564e7a",
+      "base_hash": "2e95d2e0c23fbe790cb1517cd7dde9c3400ee634f3c6568b5f1b75c0fc05e205"
     },
     "docs/when-to-use.md": {
       "hash": "93658420336c8e0c5205d5325b81b261f98550ded74598886e2f0e4c33c097a2",
@@ -451,8 +451,8 @@
       "base_hash": "d37296f55dd40655c21bbcc4d07bead512e200de95b29288064b2f5f425c20b5"
     },
     "powershell/tests/clear-session-state.tests.ps1": {
-      "hash": "74dad29324e39923e956228dc9c0e399a3e79a70998c370812634d8267426f89",
-      "base_hash": "74dad29324e39923e956228dc9c0e399a3e79a70998c370812634d8267426f89"
+      "hash": "38dd665be7692bd7a70352c17b9ce3b3a7311bde8af4b6f3dd09084d9b5ec466",
+      "base_hash": "38dd665be7692bd7a70352c17b9ce3b3a7311bde8af4b6f3dd09084d9b5ec466"
     },
     "powershell/tests/codex-launch-outcome.tests.ps1": {
       "hash": "db67a1e260b19752fb5077de647a8901240f67a7a61fdf269c735006a352d76d",
@@ -555,8 +555,8 @@
       "base_hash": "f79e7bd41931ef8dee88cbf5c41fe7d14d9187b0414c19ad5b992a43eb3bfc7a"
     },
     "powershell/tests/crucible-refusals.tests.ps1": {
-      "hash": "d73a3653d5f20365371f2f82940954fa6f554cc3c3d14411c31a59bd3fdf6202",
-      "base_hash": "d73a3653d5f20365371f2f82940954fa6f554cc3c3d14411c31a59bd3fdf6202"
+      "hash": "00e95fe77cb6b078d6c10fb7ce648e66cefa2357ea637b5bf6c1d358a11fd50c",
+      "base_hash": "00e95fe77cb6b078d6c10fb7ce648e66cefa2357ea637b5bf6c1d358a11fd50c"
     },
     "powershell/tests/crucible-status.tests.ps1": {
       "hash": "a510b74363102e176bf96dd47ca1443bd51e33d3bd60055768dbf477d4011769",
@@ -670,6 +670,10 @@
       "hash": "6d0f296bf2ec801951198c5d41e5e4fe528fadc87bd4e41f7582f0e626f08822",
       "base_hash": "6d0f296bf2ec801951198c5d41e5e4fe528fadc87bd4e41f7582f0e626f08822"
     },
+    "powershell/tests/installed-bundle-safety.tests.ps1": {
+      "hash": "2fc8e80eb237627192ab1c1a6730a37ffb8f360c19baff60a17fc07252603c12",
+      "base_hash": "2fc8e80eb237627192ab1c1a6730a37ffb8f360c19baff60a17fc07252603c12"
+    },
     "powershell/tests/item284-review.tests.ps1": {
       "hash": "c4f92b1965607aa4b4a1e3cd62a0e18fb0c2574f8bda664a68b230821a316e10",
       "base_hash": "c4f92b1965607aa4b4a1e3cd62a0e18fb0c2574f8bda664a68b230821a316e10"
@@ -703,8 +707,8 @@
       "base_hash": "097562c604ae4192a8f3f7d7446ac0e359cae6b83c1857975c11588a50514baf"
     },
     "powershell/tests/new-handoff.tests.ps1": {
-      "hash": "18dd6efed32e9f11549514d9b75fb1e92511d8e39557c16d19e21ccabc0aaea7",
-      "base_hash": "18dd6efed32e9f11549514d9b75fb1e92511d8e39557c16d19e21ccabc0aaea7"
+      "hash": "3c49479f6aeee791e9439ac2d71d3eb2f9930c324248cf2cc7ddd72d57187c1a",
+      "base_hash": "3c49479f6aeee791e9439ac2d71d3eb2f9930c324248cf2cc7ddd72d57187c1a"
     },
     "powershell/tests/no-code-closure.tests.ps1": {
       "hash": "1339defc382c1e01bef90dfd97e817034e07bfad1a49d7be9c466a6805ac3bb3",
@@ -747,12 +751,12 @@
       "base_hash": "dc189bfa9dba8c2ba9c8bed3cee39ba5e99371a2c7584056722df875d4716bc5"
     },
     "powershell/tests/project-native-roots.tests.ps1": {
-      "hash": "28bdfe8f428b2946a330dcce5ff5131491fda7ea2f3b8843601a5e36443fe220",
-      "base_hash": "28bdfe8f428b2946a330dcce5ff5131491fda7ea2f3b8843601a5e36443fe220"
+      "hash": "c79dd1b3372cbed480d08e42085c133855b804f49fe182bfe69bb36915bd7e58",
+      "base_hash": "c79dd1b3372cbed480d08e42085c133855b804f49fe182bfe69bb36915bd7e58"
     },
     "powershell/tests/project-root.tests.ps1": {
-      "hash": "c0203a61d0d54ec1be1d1d1fb2ad444e4f2b2889dac4be166dec1acf3e69ecef",
-      "base_hash": "c0203a61d0d54ec1be1d1d1fb2ad444e4f2b2889dac4be166dec1acf3e69ecef"
+      "hash": "43af69ac6b7e003b567900a930a6c931f23eeda6e08219f78f0960986e292abc",
+      "base_hash": "43af69ac6b7e003b567900a930a6c931f23eeda6e08219f78f0960986e292abc"
     },
     "powershell/tests/provenance-manifest.tests.ps1": {
       "hash": "49f51c4a06c483ebe79b7eefcd28dbfe12f072de4146c06320cc2356014186f3",
@@ -879,8 +883,8 @@
       "base_hash": "de9ad784c5d13361965c88d0308e7243099422ba4dc0c797c43bfd3041d69ef3"
     },
     "powershell/tests/validate-backlog.tests.ps1": {
-      "hash": "e31d1db862cfe461e4cd51d53717d269a5605d30219fa6586fd4df67b52feb1c",
-      "base_hash": "e31d1db862cfe461e4cd51d53717d269a5605d30219fa6586fd4df67b52feb1c"
+      "hash": "7679de0064b4773dcc3ecff816316fa8f19c733bb53e94b5b3f3a0a0669a7f0e",
+      "base_hash": "7679de0064b4773dcc3ecff816316fa8f19c733bb53e94b5b3f3a0a0669a7f0e"
     },
     "powershell/tests/validate-config.tests.ps1": {
       "hash": "f936a4039753e5828d85f25d5070fc550ccd25299a67e1f146c269501b9d5c72",
@@ -903,8 +907,8 @@
       "base_hash": "99c14c59b352e453a68976c70656046ac5021d3d8202cb20c7c2a7cca49ff29d"
     },
     "powershell/tests/worktree.tests.ps1": {
-      "hash": "3e38263fd08dd7eae7e2084aa3e4c88ab920effbf6cb30707923c89dc8e9b7ba",
-      "base_hash": "3e38263fd08dd7eae7e2084aa3e4c88ab920effbf6cb30707923c89dc8e9b7ba"
+      "hash": "d90f5504e1aacc288f78e895fec4e6e0ba99d4624514a96abbd481aad96d4b21",
+      "base_hash": "d90f5504e1aacc288f78e895fec4e6e0ba99d4624514a96abbd481aad96d4b21"
     },
     "powershell/update-bundle.ps1": {
       "hash": "2cacfc93bb0e00dec7fc5d68134a2a8b9c18137d6c1c40f53ccda5eebdc143f2",

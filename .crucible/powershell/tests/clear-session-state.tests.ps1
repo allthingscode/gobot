@@ -76,7 +76,11 @@ try {
         $bare = Join-Path $tempRoot "not-a-project"
         New-Item -ItemType Directory -Path $bare -Force | Out-Null
 
-        $res = Invoke-Clear -Script $frameworkScript -WorkingDir $bare
+        $detached = Join-Path $tempRoot "detached"
+        New-Item -ItemType Directory -Path $detached -Force | Out-Null
+        Copy-Item -LiteralPath $frameworkScript -Destination $detached
+        Copy-Item -LiteralPath (Join-Path $REPO_ROOT "powershell/lib") -Destination $detached -Recurse
+        $res = Invoke-Clear -Script (Join-Path $detached "clear-session-state.ps1") -WorkingDir $bare
         Assert-Result -Name "non-zero exit" -Condition ($res.ExitCode -ne 0) -FailureMessage ("expected a refusal, got exit 0:`n" + $res.Output)
         Assert-Result -Name "names -ProjectRoot" -Condition ($res.Output -match 'Pass -ProjectRoot') -FailureMessage ("refusal did not tell the caller to pass -ProjectRoot:`n" + $res.Output)
         Assert-Result -Name "nothing written" -Condition (-not (Test-Path -LiteralPath (Join-Path $bare ".crucible"))) -FailureMessage "a .crucible directory was created in a non-project working directory"

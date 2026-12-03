@@ -209,6 +209,11 @@ function Get-ConfiguredPath { param($Key) Join-Path (Split-Path $PSScriptRoot) $
                     $target = Join-Path $root ($script + '.ps1')
                     New-Item -ItemType Directory (Split-Path $target) -Force | Out-Null
                     $original = if ($name -eq 'linux-command') { Join-Path $source '../scripts/test-linux.ps1' } else { Join-Path $source ($script + '.ps1') }
+                    if ($name -in @('docs-empty', 'docs-ceiling', 'docs-block', 'mirror-manifest',
+                            'mirror-catch', 'linux-gate', 'linux-command') -and
+                        -not (Test-Path -LiteralPath (Join-Path $source '../.git'))) {
+                        Skip-Test "Framework-only script is absent from the installed bundle: $script.ps1"
+                    }
                     Copy-Item -LiteralPath $original -Destination $target
                     $extra = ''
                     switch -Regex ($name) {
