@@ -1,4 +1,4 @@
-<!-- prompt_version: operator-sop-v13 -->
+<!-- prompt_version: operator-sop-v14 -->
 # SOP: Deployment
 
 Before writing files, read the [Specialist Workspace SOP](specialist-workspace.md).
@@ -84,38 +84,13 @@ Validate before continuing:
 {{crucible_root}}/powershell/validate-dev-log.ps1 -FileToPublish .crucible/dev-logs/UNPUBLISHED_LOGS.md
 ```
 
-### Step 5 - Capture Eval Record
+### Step 5 - Eval Record
 
-Write a structured eval record before archiving the pipeline log. This feeds `{{crucible_root}}/powershell/analyze-evals.ps1`.
-
-```powershell
-# Replace {task_id} with the actual task ID
-$log = Get-Content ".crucible/session/{task_id}/pipeline.log.jsonl" | ForEach-Object { $_ | ConvertFrom-Json }
-$archSessions = @($log | Where-Object { $_.event -eq "session_end" -and $_.phase -eq "implementation" }).Count
-# Reduced-assurance events only. Duplicate handoff bookkeeping is reported separately by analyze-evals.ps1 handoff_quality.
-$degraded     = @($log | Where-Object { $_.event -eq "degraded" }).Count
-$finalMetrics = ($log | Where-Object { $_.event -eq "session_end" -and $_.metrics } | Select-Object -Last 1).metrics
-
-$gate = Get-ChildItem ".crucible/session/global/gate_decisions/{task_id}*.json" |
-    Sort-Object Name -Descending | Select-Object -First 1 |
-    ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json }
-
-$eval = [ordered]@{
-    task_id         = "{task_id}"
-    completed_at    = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-    budget_tier     = $finalMetrics.budget_tier
-    budget_pct_used = $finalMetrics.budget_pct_used
-    gate_outcome    = $gate.outcome
-    rework_requested = [bool]$gate.rework_requested
-    review_cycles   = $archSessions
-    degraded_events = $degraded
-    ac_verified     = $true   # set $false if any AC items were skipped or not fully met
-    notes           = ""
-}
-
-New-Item -ItemType Directory -Force -Path ".crucible/session/eval" | Out-Null
-$eval | ConvertTo-Json | Out-File -FilePath ".crucible/session/eval/eval-{task_id}.json" -Encoding utf8
-```
+The Human Gate's `Write-DeploymentEval` in `powershell/lib/crucible-gates-human.ps1`
+captures the eval record after a successful deployment decision and action, before archiving
+the pipeline log. It uses the decision just persisted for this gate. The record feeds
+`{{crucible_root}}/powershell/analyze-evals.ps1`. Acceptance-criteria verification is left
+unknown when no explicit assessment is captured.
 
 ### Step 6 - Do Not Finalize the Task
 Do NOT run `archive-task.ps1`, and do NOT set the `BACKLOG.md` status to `Production` or `Resolved`. Leave the task in an active status and let the Human Gate finalize it.
@@ -231,7 +206,7 @@ Pre-flight gate - confirm all are true before writing handoff:
 - [ ] Routing to one legal successor: `done`, `grooming` (production issue threshold met), or `implementation` (rework only)
 - [ ] `task_id` in handoff matches the task I was given
 - [ ] `commit_hash` rule: for `deployment -> done` with code changes, it satisfies the [deployment commit identity contract](../docs/operating-manual.md#deployment-commit-identity) before and after the Human Gate merge; for No-Code Closures (type: research/grooming or R-* task ID, no task branch, no commit_hash), it is null/absent; for `deployment -> grooming` incident handoffs, it identifies the merged commit that caused the production issue
-- [ ] Eval record written to `.crucible/session/eval/eval-{task_id}.json`
+- [ ] Human Gate will write the eval record after a successful deployment action
 
 - [ ] Every required `## Task List` item in `task.md` is `[x]`, or `[-]` if genuinely skipped, or moved under `## Optional Steps` - a `[ ]` or `[/]` item left in that section fails the gate and exits the run with code 2
 

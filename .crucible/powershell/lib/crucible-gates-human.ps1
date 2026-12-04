@@ -588,6 +588,21 @@ function Invoke-HumanGateAction {
     $primaryBranch = Get-ConfiguredPrimaryBranch
     $resolvedProjectRoot = Resolve-ConfigProjectRoot -ProjectRoot $ProjectRoot
 
+    if (@(Get-HumanGateOutcomes) -notcontains $Outcome) {
+        [Console]::Error.WriteLine("Unrecognized gate outcome '" + $Outcome +
+            "'. Expected one of: " + ((Get-HumanGateOutcomes) -join ", ") + ".")
+        exit 1
+    }
+
+    # A new decision supersedes the previous cycle's eval, even if dispatch refuses.
+    if ($SourcePhase -eq 'deployment' -and $null -ne $Handoff -and
+        $Handoff.PSObject.Properties['target_phase'] -and $Handoff.target_phase -eq 'done' -and
+        -not [string]::IsNullOrWhiteSpace($DecisionRecordPath)) {
+        $sessionDir = Get-ConfiguredPath -Key 'session' -ProjectRoot $resolvedProjectRoot
+        $oldEval = Join-Path $sessionDir ("eval/eval-" + $TaskId + ".json")
+        if (Test-Path -LiteralPath $oldEval) { Remove-Item -LiteralPath $oldEval -Force }
+    }
+
     if ($Outcome -eq "accepted" -or $Outcome -eq "redirected") {
         Invoke-HumanGateAcceptRedirect -TaskId $TaskId -Outcome $Outcome -LogFile $LogFile `
             -CircuitBreakerHistoryFile $CircuitBreakerHistoryFile -ProjectRoot $resolvedProjectRoot `
@@ -683,6 +698,31 @@ function Invoke-HumanGateAcceptRedirect {
         }
     }
 
+    if ($SourcePhase -eq 'deployment' -and $null -ne $Handoff -and
+        $Handoff.PSObject.Properties['target_phase'] -and $Handoff.target_phase -eq 'done') {
+        try {
+            $sessionDir = Get-ConfiguredPath -Key 'session' -ProjectRoot $ProjectRoot
+            Write-DeploymentEval -TaskId $TaskId -SessionDir $sessionDir `
+                -DecisionRecordPath $DecisionRecordPath
+        } catch {
+            $message = $_.Exception.Message
+            Write-Warning "Deployment eval failed for ${TaskId}: $message"
+            try {
+                # Keep an unterminated log fragment from consuming the degraded event.
+                if (Test-Path -LiteralPath $LogFile) {
+                    $logText = [IO.File]::ReadAllText((Resolve-FilesystemPath -Path $LogFile))
+                    if ($logText.Length -gt 0 -and -not $logText.EndsWith("`n")) {
+                        [IO.File]::AppendAllText((Resolve-FilesystemPath -Path $LogFile), "`n")
+                    }
+                }
+                Write-EventLog -Event 'degraded' -TaskId $TaskId -Phase 'deployment' `
+                    -Kind 'deployment_eval' -Outcome 'unverifiable' -Notes $message `
+                    -LogFile $LogFile -CircuitBreakerHistoryFile $CircuitBreakerHistoryFile
+            } catch {
+                Write-Warning "Failed to log deployment eval failure: $($_.Exception.Message)"
+            }
+        }
+    }
     Invoke-HumanGateAcceptArchival -TaskId $TaskId -ProjectRoot $ProjectRoot
 }
 
@@ -907,6 +947,62 @@ function Invoke-HumanGatePublish {
         if ($requireGreenCi) {
             Write-Host "[HUMAN GATE] After that push, watch adopter CI for the merge commit:" -ForegroundColor Yellow
             Write-Host ("  " + (New-CrucibleCommand -Script "powershell/watch-adopter-ci.ps1" -Transport PowerShell -Parameters ([ordered]@{ Commit = $mergedSha }) -CrucibleRoot (Get-CrucibleCommandRoot -ProjectRoot $ProjectRoot))) -ForegroundColor Cyan
+        }
+    }
+}
+
+function Write-DeploymentEval {
+    # Use the exact persisted decision after the action completes, before log archival.
+    param(
+        [Parameter(Mandatory=$true)][string]$TaskId,
+        [Parameter(Mandatory=$true)][string]$SessionDir,
+        [Parameter(Mandatory=$true)][string]$DecisionRecordPath
+    )
+    $decision = Get-Content -LiteralPath $DecisionRecordPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($decision.task_id -ne $TaskId -or @('accepted', 'redirected') -notcontains $decision.outcome) {
+        throw "Deployment eval requires this task's persisted advancing decision."
+    }
+    $logPath = Join-Path $SessionDir "$TaskId/pipeline.log.jsonl"
+    $events = @()
+    if (Test-Path -LiteralPath $logPath) {
+        $events = @(Get-Content -LiteralPath $logPath -Encoding UTF8 | ForEach-Object {
+            if (-not [string]::IsNullOrWhiteSpace($_)) { $_ | ConvertFrom-Json }
+        })
+    }
+    $metrics = @($events | Where-Object {
+        $_.event -eq 'session_end' -and $_.PSObject.Properties['metrics'] -and $_.metrics
+    } |
+        Select-Object -Last 1)
+    $finalMetrics = if ($metrics.Count) { $metrics[0].metrics } else { $null }
+    $record = [ordered]@{
+        task_id = $TaskId
+        completed_at = Get-UtcTimestamp
+        budget_tier = if ($finalMetrics -and $finalMetrics.PSObject.Properties['budget_tier']) {
+            $finalMetrics.budget_tier
+        } else { $null }
+        budget_pct_used = if ($finalMetrics -and $finalMetrics.PSObject.Properties['budget_pct_used']) {
+            $finalMetrics.budget_pct_used
+        } else { $null }
+        gate_outcome = $decision.outcome
+        rework_requested = [bool]$decision.rework_requested
+        review_cycles = @($events | Where-Object {
+            $_.event -eq 'session_end' -and $_.PSObject.Properties['phase'] -and
+                $_.phase -eq 'implementation'
+        }).Count
+        degraded_events = @($events | Where-Object { $_.event -eq 'degraded' }).Count
+        ac_verified = $null
+        notes = ''
+    }
+    $evalDir = Join-Path $SessionDir 'eval'
+    New-Item -ItemType Directory -Path $evalDir -Force | Out-Null
+    $evalPath = Join-Path $evalDir "eval-$TaskId.json"
+    $tempPath = $evalPath + "." + [guid]::NewGuid().ToString("N") + ".tmp"
+    try {
+        $record | ConvertTo-Json | Set-Content -LiteralPath $tempPath -Encoding UTF8 -ErrorAction Stop
+        Move-Item -LiteralPath $tempPath -Destination $evalPath -Force -ErrorAction Stop
+    } finally {
+        if (Test-Path -LiteralPath $tempPath) {
+            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
         }
     }
 }

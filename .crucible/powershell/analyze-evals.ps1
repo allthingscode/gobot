@@ -169,7 +169,7 @@ $phaseWallSummary = @(
 	} | Sort-Object avg_minutes -Descending
 )
 
-# ?? Operator Eval Records ?????????????????????????????????????????????????????
+# Deployment Eval Records
 $evalResults = @{}
 if (Test-Path $EvalDir) {
 	Get-ChildItem "$EvalDir/eval-*.json" -ErrorAction SilentlyContinue | ForEach-Object {
@@ -537,16 +537,18 @@ if ($versionSummary.Count -gt 0) {
 	$report += "(no handoff data with prompt_version field found)"
 }
 
-# Operator Eval Records
+# Deployment Eval Records
 $report += ""
-$report += "## Operator Eval Records"
+$report += "## Deployment Eval Records"
 $report += "Structured eval records: **$($evalResults.Count)**"
 if ($evalResults.Count -gt 0) {
 	$acFailed = @($evalResults.Values | Where-Object { $_.ac_verified -eq $false }).Count
+	$acUnknown = @($evalResults.Values | Where-Object { $null -eq $_.ac_verified }).Count
 	$report += "AC failures reported: $acFailed"
+	$report += "AC verification unknown: $acUnknown"
 }
 if ($evalResults.Count -eq 0) {
-	$report += "(none yet - operator eval step not yet executed on any task)"
+	$report += "(none yet - no deployment eval record has been captured)"
 }
 
 # Recommendations

@@ -63,7 +63,7 @@ All agents: your `task.md` contains a `## Resolved Paths` section with pre-compu
     {task_id}/{role}/next_step.txt   <- session-end command (overwritten each run)
     global/session_state.json        <- unified pipeline state
     handoffs/{task_id}-{ts}.json     <- handoff records (superseded marked accordingly)
-    eval/eval-{task_id}.json         <- per-task eval records (written by Operator)
+    eval/eval-{task_id}.json         <- per-task eval records (written by Human Gate)
     archived/pipeline-{task_id}-*.log.jsonl  <- archived pipeline logs
     update-bundle/{ts}.log           <- bundle update reports (newest 20 kept)
   dev-logs/
@@ -701,7 +701,7 @@ Run `{{crucible_root}}/powershell/analyze-evals.ps1` to report on pipeline perfo
 - Average budget utilization, DEGRADED counts by kind, and tasks with high DEGRADED event counts
 - Enforcement coverage: gates that reported `outcome: "unverifiable"` and the tasks where they declined to run
 - Average phase-open wall time per phase, with the event count and the newest contributing timestamp. This is wall time from phase open to handoff and includes idle; Crucible does not measure specialist active work time
-- Operator-captured eval records (`ac_verified`, `review_cycles`, `budget_pct_used`)
+- Human Gate eval records (`ac_verified`, `review_cycles`, `budget_pct_used`)
 
 Add `-Json` flag for machine-readable output. Run this quarterly or after every 10 completed tasks (see {task_id}).
 

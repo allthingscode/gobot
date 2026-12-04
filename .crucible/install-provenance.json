@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "source_commit": "1d8e3d746bff8deecf5d1e5b454e880bdac7e967",
+  "source_commit": "0c1ed2ddc32dfebfda38e0d8cce423259efb72c6",
   "files": {
     "docs/agent-discovery.md": {
       "hash": "8867cdbfac9a02236c68b090a09b0a2f4b740de47caf8c00f864c58a1a9174c8",
@@ -43,8 +43,8 @@
       "base_hash": "063cbad32bb4fc09478611a1246975e5a1f9d59edc4971a479ec8b62289edf88"
     },
     "docs/operating-manual.md": {
-      "hash": "bba46393463bc2852b299b74312923e34cb3f79f1af39839a807246dbf493b21",
-      "base_hash": "bba46393463bc2852b299b74312923e34cb3f79f1af39839a807246dbf493b21"
+      "hash": "91e324fbb6e9ff995c8df02e60cfe906431379a5dbffc3d569d6efa3fb83163c",
+      "base_hash": "91e324fbb6e9ff995c8df02e60cfe906431379a5dbffc3d569d6efa3fb83163c"
     },
     "docs/orchestrator.md": {
       "hash": "74b875c16d76139e6db15fac0f13e6a81647f97b9ecc31c62282eafebd5b8476",
@@ -127,8 +127,8 @@
       "base_hash": "2cd320f9d4360984ebfcb0687272b749826422e9c6f11d1ac91475384bb83704"
     },
     "powershell/analyze-evals.ps1": {
-      "hash": "ec752bc5a0148c62d216876ae67854527c7d50e6486406676561186bd579ac40",
-      "base_hash": "ec752bc5a0148c62d216876ae67854527c7d50e6486406676561186bd579ac40"
+      "hash": "32f21af02fdff8355dcfebf290caad7e798cf6b2c1ca4fe4e0f9c17ef7d11c05",
+      "base_hash": "32f21af02fdff8355dcfebf290caad7e798cf6b2c1ca4fe4e0f9c17ef7d11c05"
     },
     "powershell/archive-task.ps1": {
       "hash": "e8ca6ddb12a0d33e273ddb2cb3dee2e8e2be2c141ccb42eb25293046f3a7de68",
@@ -235,8 +235,8 @@
       "base_hash": "29a210de6aa698811f88c5aecdf4c8f2ff10a81053240f7653441735e0ed7079"
     },
     "powershell/lib/crucible-gates-human.ps1": {
-      "hash": "3cad08f8a76307f9eea5654091b756869f29979eab6732d2636c5353e0cd61a4",
-      "base_hash": "3cad08f8a76307f9eea5654091b756869f29979eab6732d2636c5353e0cd61a4"
+      "hash": "bee86bbdc13f42d5ba4bb194d7d3ed871a187046f19d320547b3539bffcace52",
+      "base_hash": "bee86bbdc13f42d5ba4bb194d7d3ed871a187046f19d320547b3539bffcace52"
     },
     "powershell/lib/crucible-gates-wedge-report.ps1": {
       "hash": "7ea6051a29f6f28f58d60ee519f400579ad65544213e54db0790b79250b8588c",
@@ -415,8 +415,8 @@
       "base_hash": "675f136fd4ee78731d7656fdfbdad0e22ea053641599a03f5edd802c576c9dd2"
     },
     "powershell/tests/analyze-evals.tests.ps1": {
-      "hash": "fdbec4e71195489159e5015db001a832f80e457a2d25a5468d8f2aa06af1f16f",
-      "base_hash": "fdbec4e71195489159e5015db001a832f80e457a2d25a5468d8f2aa06af1f16f"
+      "hash": "b49244ed340223b6d6f643b10c836eeb8190e91f34674f764551714ebe451f83",
+      "base_hash": "b49244ed340223b6d6f643b10c836eeb8190e91f34674f764551714ebe451f83"
     },
     "powershell/tests/archive-task.tests.ps1": {
       "hash": "76b1a7f9944629e7fe3557651ca7833f7f6b377c5a0555abb4f5c7f1ef97f401",
@@ -995,8 +995,8 @@
       "base_hash": "150b9a845dc92f7ed9c765a935bb5d5b08875696d87213830b3d3425d6793f89"
     },
     "sops/deployment.md": {
-      "hash": "d3695417ca20448b9b8ead91853976b3e5334d048fef595e74e1752bdb59492c",
-      "base_hash": "d3695417ca20448b9b8ead91853976b3e5334d048fef595e74e1752bdb59492c"
+      "hash": "ec8d1e23277906a5c84585b686d249ffc5d230b34a8a56510edbf7cd6567bc8c",
+      "base_hash": "ec8d1e23277906a5c84585b686d249ffc5d230b34a8a56510edbf7cd6567bc8c"
     },
     "sops/grooming.md": {
       "hash": "e12fa0028b4a1b21523305a5f337e01b84a51d3ed121724f6f016017bcb52532",

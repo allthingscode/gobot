@@ -452,6 +452,19 @@ try {
             -FailureMessage "expected 0 duplicate groups, got $($json.handoff_quality.duplicate_groups). Output:`n$output"
     }
 
+    $results += Run-Test -Name 'Unknown acceptance assessment is reported separately' -Body {
+        $projectRoot = New-AnalyzeProject -Name 'eval-assessment'
+        $evalDir = Join-Path $projectRoot '.crucible/session/eval'
+        Write-Utf8NoBomFile -Path (Join-Path $evalDir 'eval-T-1.json') `
+            -Content '{"task_id":"T-1","ac_verified":null}'
+        Write-Utf8NoBomFile -Path (Join-Path $evalDir 'eval-T-2.json') `
+            -Content '{"task_id":"T-2","ac_verified":false}'
+        $res = Invoke-AnalyzeMarkdown -ProjectRoot $projectRoot
+        $output = $res.Output -join "`n"
+        Assert-Result -Name 'unknown and failed assessments are counted separately' `
+            -Condition ($res.ExitCode -eq 0 -and $output -match 'AC failures reported: 1' -and
+                $output -match 'AC verification unknown: 1') -FailureMessage $output
+    }
 } finally {
     if (Test-Path -LiteralPath $tempRoot) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
