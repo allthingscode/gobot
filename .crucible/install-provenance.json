@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "source_commit": "c0892559cca4621636d8b45a4646d9d2c90cd74e",
+  "source_commit": "6592cdd6865c8a20eb85cc9f5963010c12c9b8b4",
   "files": {
     "docs/agent-discovery.md": {
       "hash": "8867cdbfac9a02236c68b090a09b0a2f4b740de47caf8c00f864c58a1a9174c8",
@@ -107,8 +107,8 @@
       "base_hash": "edf5fde79698d85368ea3cf15ee2a2e5e07526e14785137435f331aa894b27df"
     },
     "personas/groomer.md": {
-      "hash": "dbf90b6ff5388289b84a3fbc246f29d442b76c1b49e2965d7e71a1da251c2a2b",
-      "base_hash": "dbf90b6ff5388289b84a3fbc246f29d442b76c1b49e2965d7e71a1da251c2a2b"
+      "hash": "e67dbcf27cd6f2b9573b1916cead08a2e0c9f88a1013684ba2c099f0698f884c",
+      "base_hash": "e67dbcf27cd6f2b9573b1916cead08a2e0c9f88a1013684ba2c099f0698f884c"
     },
     "personas/operator.md": {
       "hash": "65cc2dcd249ac9e43b0a64cb77fa19dc2c5f66ebe49bb70b3b71d1e9e9c79be3",
@@ -275,8 +275,8 @@
       "base_hash": "626cde3dcce599ca841514b4a0518241f0e4c33a3361ec58545cd056918dfdc8"
     },
     "powershell/lib/install-manifest.ps1": {
-      "hash": "fb5bd1ff710dd6ed05bc75ba7e2b99246938a107f11ffcd2ae9a5c3eb6cd62b3",
-      "base_hash": "fb5bd1ff710dd6ed05bc75ba7e2b99246938a107f11ffcd2ae9a5c3eb6cd62b3"
+      "hash": "3627afe458b9b1efdd410a1d271b700784d98f82c1218db99103d5c2bfce1ecf",
+      "base_hash": "3627afe458b9b1efdd410a1d271b700784d98f82c1218db99103d5c2bfce1ecf"
     },
     "powershell/lib/instruction-blocks.ps1": {
       "hash": "96aa3030e51fab4a889c23e487cecf07c7c4ec672629e875dbf20a9d74819d0c",
@@ -999,8 +999,8 @@
       "base_hash": "d3695417ca20448b9b8ead91853976b3e5334d048fef595e74e1752bdb59492c"
     },
     "sops/grooming.md": {
-      "hash": "2c4a4443aa10e1ae4f7d9b2f472973ade9b858185892ab5a8ef771a5dc490909",
-      "base_hash": "2c4a4443aa10e1ae4f7d9b2f472973ade9b858185892ab5a8ef771a5dc490909"
+      "hash": "e12fa0028b4a1b21523305a5f337e01b84a51d3ed121724f6f016017bcb52532",
+      "base_hash": "e12fa0028b4a1b21523305a5f337e01b84a51d3ed121724f6f016017bcb52532"
     },
     "sops/health-check.md": {
       "hash": "666c62db9a374b383da6a9b1481eb7c57c55c31f1e0cbf437a9ae7213eea45a3",

@@ -120,4 +120,4 @@ review:
   auto_push: false
   require_green_ci: true
 crucible_version: "0.5.0"
-crucible_install_commit: "c0892559cca4621636d8b45a4646d9d2c90cd74e"
+crucible_install_commit: "6592cdd6865c8a20eb85cc9f5963010c12c9b8b4"
