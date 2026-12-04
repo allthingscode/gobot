@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "source_commit": "0c1ed2ddc32dfebfda38e0d8cce423259efb72c6",
+  "source_commit": "1f6fc6515de92fa578ea9ead91b71ad82f27541f",
   "files": {
     "docs/agent-discovery.md": {
       "hash": "8867cdbfac9a02236c68b090a09b0a2f4b740de47caf8c00f864c58a1a9174c8",
@@ -43,8 +43,8 @@
       "base_hash": "063cbad32bb4fc09478611a1246975e5a1f9d59edc4971a479ec8b62289edf88"
     },
     "docs/operating-manual.md": {
-      "hash": "91e324fbb6e9ff995c8df02e60cfe906431379a5dbffc3d569d6efa3fb83163c",
-      "base_hash": "91e324fbb6e9ff995c8df02e60cfe906431379a5dbffc3d569d6efa3fb83163c"
+      "hash": "462756c2566bf460c545a276082d4c631bc86c67b80dbdbff68ad368a108cbbc",
+      "base_hash": "462756c2566bf460c545a276082d4c631bc86c67b80dbdbff68ad368a108cbbc"
     },
     "docs/orchestrator.md": {
       "hash": "74b875c16d76139e6db15fac0f13e6a81647f97b9ecc31c62282eafebd5b8476",
@@ -71,8 +71,8 @@
       "base_hash": "84a6fda488165cd8930dc580f1c6852166cb66fa4a2779751a02b1eab79b5a0d"
     },
     "docs/policy.md": {
-      "hash": "610296ffa1bf8999d0ae18b6200e252457a6dc4b95a23f8bac7d46b71625244b",
-      "base_hash": "610296ffa1bf8999d0ae18b6200e252457a6dc4b95a23f8bac7d46b71625244b"
+      "hash": "1430b5274c673b88321f37e77e4679ac9613c071fa737a6c7e23c91249843e9b",
+      "base_hash": "1430b5274c673b88321f37e77e4679ac9613c071fa737a6c7e23c91249843e9b"
     },
     "docs/README.md": {
       "hash": "3ceed16ca450db577c46e07c60d9c137b3fe3d53c1a8e031e49deb5f85bdd3af",
@@ -199,8 +199,8 @@
       "base_hash": "3d014baff01e9f50494802ec1aaeec66034b5ec98a61e76b7127d5859cbd7047"
     },
     "powershell/lib/checks-not-run.ps1": {
-      "hash": "b95dae8bfaa69aad6984a33cf163894830582a3be5fb8c7485952e8847bb3ab2",
-      "base_hash": "b95dae8bfaa69aad6984a33cf163894830582a3be5fb8c7485952e8847bb3ab2"
+      "hash": "66d7a23b49e2461ed0a0cb23ca6e9581ce04b31b2cde6ad33b3d51ab101bcb2f",
+      "base_hash": "66d7a23b49e2461ed0a0cb23ca6e9581ce04b31b2cde6ad33b3d51ab101bcb2f"
     },
     "powershell/lib/claude-agents.ps1": {
       "hash": "f5f721d89c4bcb77735c64fb8af1262c3fa2a1f1eef7147fe91ae6af625553f5",
@@ -371,8 +371,8 @@
       "base_hash": "310493aa7909ca87536da4641177791c1d37b815cebc4d768374ab61b728d080"
     },
     "powershell/retire-check-not-run.ps1": {
-      "hash": "517fe91ed01c1b381476a505f8f1438867f2f7bb426543f6cfcb36d10041feaa",
-      "base_hash": "517fe91ed01c1b381476a505f8f1438867f2f7bb426543f6cfcb36d10041feaa"
+      "hash": "1284d1df73ad9d797cbbacf7a4f293a8d207bc18665632ab232280854b136080",
+      "base_hash": "1284d1df73ad9d797cbbacf7a4f293a8d207bc18665632ab232280854b136080"
     },
     "powershell/run-all-tests.ps1": {
       "hash": "d3c2f5b1695ec0b5a75416298d7fe95bef6bd7bda70f0ee60758ffef38a8b187",
@@ -791,8 +791,8 @@
       "base_hash": "ba39663a909bc7d0046ff15cfe7440936a8a354265ca0d0aa865277db893f3c0"
     },
     "powershell/tests/retire-check-not-run.tests.ps1": {
-      "hash": "d0fed9bd160398a2a39b61627224a302f60d25857b42eb032e49e08596cebdaf",
-      "base_hash": "d0fed9bd160398a2a39b61627224a302f60d25857b42eb032e49e08596cebdaf"
+      "hash": "11cd245969cab92ea817a5788d9afc4a6487e93544a44731fb1ef9350cfb667e",
+      "base_hash": "11cd245969cab92ea817a5788d9afc4a6487e93544a44731fb1ef9350cfb667e"
     },
     "powershell/tests/reviewer-repair-pass-routing.tests.ps1": {
       "hash": "29115dbc3b93ca2630f2415bb54bf82a4ed0b85d28a423abb007df72923653c6",

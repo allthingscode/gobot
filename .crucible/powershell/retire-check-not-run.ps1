@@ -10,17 +10,24 @@
 # Usage:
 #   retire-check-not-run.ps1 -TaskId F-012 -Source "isolated checks" -Check "lint: go" `
 #     -Reason "lint: go was renamed lint-go in config.yaml" -ReplacedBy "lint-go"
+#   retire-check-not-run.ps1 -TaskId F-012 -Line "[isolated checks] lint: exit 1: see log" `
+#     -Reason "lint was removed from config.yaml"
+# -Line matches the exact stored text, including case; all identical lines are retired.
 
+[CmdletBinding(DefaultParameterSetName = "Check")]
 param(
     [Parameter(Mandatory = $true)]
     [string]$TaskId,
 
     # The bracketed source on the line, for example "isolated checks" or "scope gate".
-    [Parameter(Mandatory = $true)]
+    [Parameter(Mandatory = $true, ParameterSetName = "Check")]
     [string]$Source,
 
-    [Parameter(Mandatory = $true)]
+    [Parameter(Mandatory = $true, ParameterSetName = "Check")]
     [string]$Check,
+
+    [Parameter(Mandatory = $true, ParameterSetName = "Line")]
+    [string]$Line,
 
     [Parameter(Mandatory = $true)]
     [string]$Reason,
@@ -47,7 +54,13 @@ $Quiet = $true
 $REPO_ROOT = Resolve-CrucibleProjectRoot -ProjectRoot $ProjectRoot -ScriptRoot $PSScriptRoot
 $sessionRoot = Get-ConfiguredPath -Key "session" -ProjectRoot $REPO_ROOT
 
-$entries = @(Move-CheckNotRunToRetired -SessionDir $sessionRoot -TaskId $TaskId -Source $Source -Check $Check -Reason $Reason -ReplacedBy $ReplacedBy)
+$selection = if ($PSCmdlet.ParameterSetName -eq "Line") {
+    @{ Line = $Line }
+} else {
+    @{ Source = $Source; Check = $Check }
+}
+$entries = @(Move-CheckNotRunToRetired -SessionDir $sessionRoot -TaskId $TaskId `
+    -Reason $Reason -ReplacedBy $ReplacedBy @selection)
 
 Write-Host ("[CHECK RETIRED] " + $TaskId) -ForegroundColor Green
 foreach ($entry in $entries) { Write-Host ("  " + $entry) }

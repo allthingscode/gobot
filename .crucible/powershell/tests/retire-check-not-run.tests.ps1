@@ -41,6 +41,91 @@ function Get-FileText {
 }
 
 try {
+    # Item 391: failing reproduction. A pre-escaping line with more than one ": " has no
+    # provable check/reason boundary, so -Source/-Check never own it. The human-run retire
+    # path must still retire it, by its exact stored text, with the same history and reason rule.
+    $results += Run-Test -Name "An ambiguous legacy line is retired by its exact stored text" -Body {
+        $root = New-RetireProject -Name "legacy-ambiguous"
+        $dir = Join-Path (Get-RetireSession -Root $root) "$TASK/verification"
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $record = Join-Path $dir "checks-not-run.txt"
+        $line = "[isolated checks] lint: exit 1: see log"
+        [IO.File]::WriteAllText($record, $line + "`n")
+        $run = Invoke-Retire -Root $root -RetireArgs @("-Line", $line, "-Reason", "lint was renamed lint-go in config.yaml")
+        Assert-Result -Name "the ambiguous legacy line is retired" -Condition ($run.ExitCode -eq 0) -FailureMessage ("expected exit 0, got " + $run.ExitCode + ". Output: " + $run.Output)
+        $history = @(Get-ChecksNotRunRetired -SessionDir (Get-RetireSession -Root $root) -TaskId $TASK)
+        Assert-Result -Name "the legacy line is recorded in history" -Condition ($history.Count -eq 1 -and $history[0].Contains($line + " | reason: lint was renamed lint-go in config.yaml")) -FailureMessage ($history -join "`n")
+        Assert-Result -Name "the retired legacy line leaves the record" -Condition (-not (Test-Path -LiteralPath $record)) -FailureMessage (Get-FileText -Path $record)
+    }
+
+    $results += Run-Test -Name "Exact retirement handles blank lines in the record" -Body {
+        $root = New-RetireProject -Name "exact-blank-record"
+        $session = Get-RetireSession -Root $root
+        $path = Get-ChecksNotRunPath -SessionDir $session -TaskId $TASK
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+        $line = "[isolated checks] lint: a: b"
+        $other = "[x v2] y: z"
+        [IO.File]::WriteAllText($path, $line + "`n" + $other + "`n`n")
+        $run = Invoke-Retire -Root $root -RetireArgs @(
+            "-Line", $line, "-Reason", "lint was removed")
+        $history = @(Get-ChecksNotRunRetired -SessionDir $session -TaskId $TASK)
+        Assert-Result "retirement succeeds" ($run.ExitCode -eq 0) $run.Output
+        Assert-Result "only the other line remains" `
+            ((Get-FileText -Path $path) -ceq ($other + "`n")) (Get-FileText -Path $path)
+        Assert-Result "one history entry is written" `
+            ($history.Count -eq 1 -and $history[0].Contains($line)) ($history -join "`n")
+        $retry = Invoke-Retire -Root $root -RetireArgs @(
+            "-Line", $line, "-Reason", "lint was removed")
+        $history = @(Get-ChecksNotRunRetired -SessionDir $session -TaskId $TASK)
+        Assert-Result "retry refuses without duplicating history" `
+            ($retry.ExitCode -eq 1 -and $history.Count -eq 1) $retry.Output
+    }
+
+    $results += Run-Test -Name "Exact retirement refuses a whitespace-only line" -Body {
+        $root = New-RetireProject -Name "exact-blank-line"
+        $session = Get-RetireSession -Root $root
+        $path = Get-ChecksNotRunPath -SessionDir $session -TaskId $TASK
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+        $before = "[x v2] y: z`n   `n"
+        [IO.File]::WriteAllText($path, $before)
+        $run = Invoke-Retire -Root $root -RetireArgs @(
+            "-Line", "   ", "-Reason", "lint was removed")
+        Assert-Result "blank line is refused" `
+            ($run.ExitCode -eq 1 -and $run.Output -match 'non-blank line') $run.Output
+        Assert-Result "record is unchanged" `
+            ((Get-FileText -Path $path) -ceq $before) (Get-FileText -Path $path)
+        $history = @(Get-ChecksNotRunRetired -SessionDir $session -TaskId $TASK)
+        Assert-Result "no history is written" ($history.Count -eq 0) "unexpected history"
+    }
+
+    $results += Run-Test -Name "Exact retirement preserves ownership and handles duplicates" -Body {
+        $root = New-RetireProject -Name "exact-lines"
+        $session = Get-RetireSession -Root $root
+        $path = Get-ChecksNotRunPath -SessionDir $session -TaskId $TASK
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+        $legacy = "[isolated checks] lint: exit 1: see log"
+        $v2 = "[isolated checks v2] lint: skipped: see log"
+        [IO.File]::WriteAllText($path, (($legacy, $v2, $v2) -join "`n") + "`n")
+        Clear-ChecksNotRun -SessionDir $session -TaskId $TASK -Source "isolated checks" -Check "lint"
+        $remaining = @(Get-ChecksNotRun -SessionDir $session -TaskId $TASK)
+        Assert-Result -Name "clear preserves the ambiguous legacy line" -Condition ($remaining.Count -eq 1 -and $remaining[0] -ceq $legacy) -FailureMessage ($remaining -join "`n")
+        Write-CheckNotRun -SessionDir $session -TaskId $TASK -Source "isolated checks" -Check "lint" -Reason "skipped: see log"
+        $remaining = @(Get-ChecksNotRun -SessionDir $session -TaskId $TASK)
+        Assert-Result -Name "write preserves the ambiguous legacy line" -Condition ($remaining.Count -eq 2 -and $remaining[0] -ceq $legacy) -FailureMessage ($remaining -join "`n")
+        [IO.File]::WriteAllText($path, (($legacy, $v2, $v2) -join "`n") + "`n")
+        $before = Get-FileText -Path $path
+        $missing = Invoke-Retire -Root $root -RetireArgs @("-Line", $v2.ToUpperInvariant(), "-Reason", "lint was removed")
+        Assert-Result -Name "different case refuses" -Condition ($missing.ExitCode -eq 1 -and $missing.Output -match 'No not-run line') -FailureMessage $missing.Output
+        Assert-Result -Name "missing exact line changes nothing" -Condition ((Get-FileText -Path $path) -ceq $before -and @(Get-ChecksNotRunRetired -SessionDir $session -TaskId $TASK).Count -eq 0) -FailureMessage (Get-FileText -Path $path)
+        $refused = Invoke-Retire -Root $root -RetireArgs @("-Line", $v2, "-Reason", "looks good")
+        Assert-Result -Name "exact retirement enforces the reason rule" -Condition ($refused.ExitCode -eq 1 -and $refused.Output -match 'stock phrase') -FailureMessage $refused.Output
+        $run = Invoke-Retire -Root $root -RetireArgs @("-Line", $v2, "-Reason", "lint was removed", "-ReplacedBy", "new lint")
+        $history = @(Get-ChecksNotRunRetired -SessionDir $session -TaskId $TASK)
+        $remaining = @(Get-ChecksNotRun -SessionDir $session -TaskId $TASK)
+        Assert-Result -Name "both identical v2 lines retire" -Condition ($run.ExitCode -eq 0 -and $remaining.Count -eq 1 -and $remaining[0] -ceq $legacy -and $history.Count -eq 2) -FailureMessage $run.Output
+        Assert-Result -Name "each duplicate has its own history" -Condition (@($history | Where-Object { $_.EndsWith($v2 + " | reason: lint was removed | replaced by: new lint", [StringComparison]::Ordinal) }).Count -eq 2) -FailureMessage ($history -join "`n")
+    }
+
     $results += Run-Test -Name "A renamed check's line is retired with its reason, replacement and history" -Body {
         $root = New-RetireProject -Name "rename"
         $session = Get-RetireSession -Root $root

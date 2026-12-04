@@ -27,7 +27,8 @@ function Read-ChecksNotRunFile {
     # Internal read: callers hold the record lock for the entire operation.
     param([Parameter(Mandatory = $true)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
-    return @([System.IO.File]::ReadAllLines((Resolve-FilesystemPath -Path $Path), [System.Text.UTF8Encoding]::new($false)) |
+    $lines = [System.IO.File]::ReadAllLines((Resolve-FilesystemPath -Path $Path), [System.Text.UTF8Encoding]::new($false))
+    return @($lines |
         ForEach-Object { $_.TrimStart([char]0xFEFF) } |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
 }
@@ -169,20 +170,28 @@ function Get-ChecksNotRunRetired {
 }
 
 function Move-CheckNotRunToRetired {
-    # Returns the history entries written. Throws, changing nothing, when no line is owned.
+    # Returns the history entries written. Throws, changing nothing, when no line matches.
+    [CmdletBinding(DefaultParameterSetName = "Check")]
     param(
         [Parameter(Mandatory = $true)][string]$SessionDir,
         [Parameter(Mandatory = $true)][string]$TaskId,
-        [Parameter(Mandatory = $true)][ValidatePattern('^[a-z][a-z ]*[a-z]$')][string]$Source,
-        [Parameter(Mandatory = $true)][string]$Check,
+        [Parameter(Mandatory = $true, ParameterSetName = 'Check')]
+        [ValidatePattern('^[a-z][a-z ]*[a-z]$')][string]$Source,
+        [Parameter(Mandatory = $true, ParameterSetName = 'Check')][string]$Check,
+        [Parameter(Mandatory = $true, ParameterSetName = 'Line')][string]$Line,
         [Parameter(Mandatory = $true)][string]$Reason,
         [AllowEmptyString()][string]$ReplacedBy = ""
     )
-    $flatCheck = ($Check -replace '[\r\n]+', ' ').Trim()
+    $flatCheck = if ($PSCmdlet.ParameterSetName -eq 'Check') {
+        ($Check -replace '[\r\n]+', ' ').Trim()
+    } else { '' }
     $flatReason = ($Reason -replace '[\r\n]+', ' ').Trim()
     $flatReplacement = ($ReplacedBy -replace '[\r\n]+', ' ').Trim()
-    if ([string]::IsNullOrWhiteSpace($flatCheck)) {
+    if ($PSCmdlet.ParameterSetName -eq "Check" -and [string]::IsNullOrWhiteSpace($flatCheck)) {
         throw "Retiring a not-run check needs a check name (source '$Source')."
+    }
+    if ($PSCmdlet.ParameterSetName -eq "Line" -and [string]::IsNullOrWhiteSpace($Line)) {
+        throw "Retiring a not-run check needs a non-blank line."
     }
     # Judge the reason as it will be stored: "looks<newline>good" flattens to a stock phrase.
     if (Test-GateReasonRefused -Reason $flatReason) {
@@ -190,18 +199,29 @@ function Move-CheckNotRunToRetired {
     }
     $path = Get-ChecksNotRunPath -SessionDir $SessionDir -TaskId $TaskId
     $retiredPath = Get-ChecksNotRunRetiredPath -SessionDir $SessionDir -TaskId $TaskId
-    $missing = "No not-run line for check '" + $flatCheck + "' from source '" + $Source + "' in " + $path + "; nothing was retired."
+    $byLine = $PSCmdlet.ParameterSetName -eq "Line"
+    $missing = if ($byLine) {
+        "No not-run line matching the supplied line in " + $path + "; nothing was retired."
+    } else {
+        "No not-run line for check '" + $flatCheck + "' from source '" + $Source + "' in " + $path + "; nothing was retired."
+    }
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw $missing }
     return @(Invoke-FileLock -LockPath ($path + ".lock") -TimeoutMessage "[CHECKS NOT RUN] Waiting for the record's lock." -ScriptBlock {
         $current = @(Read-ChecksNotRunFile -Path $path)
-        $owned = @($current | Where-Object { Test-ChecksNotRunLineOwned -Line $_ -Source $Source -Check $flatCheck })
+        if ($byLine) {
+            $owned = @($current | Where-Object { [string]::Equals($_, $Line, [StringComparison]::Ordinal) })
+            $kept = @($current | Where-Object { -not [string]::Equals($_, $Line, [StringComparison]::Ordinal) })
+        } else {
+            $owned = @($current | Where-Object { Test-ChecksNotRunLineOwned -Line $_ -Source $Source -Check $flatCheck })
+            $kept = @($current | Where-Object { -not (Test-ChecksNotRunLineOwned -Line $_ -Source $Source -Check $flatCheck) })
+        }
         if ($owned.Count -eq 0) { throw $missing }
         $stamp = Get-UtcTimestamp
         $suffix = " | reason: " + $flatReason
         if (-not [string]::IsNullOrEmpty($flatReplacement)) { $suffix += " | replaced by: " + $flatReplacement }
         $entries = @($owned | ForEach-Object { "[retired " + $stamp + "] " + $_ + $suffix })
         Publish-ChecksNotRunLines -Path $retiredPath -Lines @(@(Read-ChecksNotRunFile -Path $retiredPath) + $entries)
-        Publish-ChecksNotRunLines -Path $path -Lines @($current | Where-Object { -not (Test-ChecksNotRunLineOwned -Line $_ -Source $Source -Check $flatCheck) })
+        Publish-ChecksNotRunLines -Path $path -Lines $kept
         $entries
     })
 }
