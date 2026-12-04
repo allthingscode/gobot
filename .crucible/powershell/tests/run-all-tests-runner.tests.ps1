@@ -76,6 +76,36 @@ function New-TestIdleClock {
         [IO.File]::WriteAllText($Runner, $source, [Text.UTF8Encoding]::new($false))
     }
 
+    function Set-ReadyIdleClock {
+        param([string]$Runner, [string]$ReadyFile)
+        # The fixture emits its only line after creating this file. Restart runs when
+        # the runner reads that line, so startup consumes none of the virtual idle window.
+        # Once ready, Elapsed stays past the window; the fixtures print nothing further.
+        $factory = @'
+function New-TestIdleClock {
+    $clock = [pscustomobject]@{ Ready = $false }
+    $clock | Add-Member ScriptProperty Elapsed {
+        if ($this.Ready) { return [TimeSpan]::FromSeconds(4) }
+        return [TimeSpan]::Zero
+    }
+    $clock | Add-Member ScriptMethod Restart {
+        if (Test-Path -LiteralPath '__READY_FILE__') { $this.Ready = $true }
+    }
+    $clock | Add-Member ScriptMethod Stop { }
+    return $clock
+}
+'@
+        $source = [IO.File]::ReadAllText($Runner)
+        $pattern = '(?s)function New-TestIdleClock \{.*?\n    \}'
+        Assert-Result 'ready idle clock factory remains calibrated' `
+            ([regex]::Matches($source, $pattern).Count -eq 1) 'clock seam changed'
+        $replacement = $factory.Replace('__READY_FILE__', $ReadyFile.Replace("'", "''"))
+        $source = [regex]::Replace($source, $pattern, [Text.RegularExpressions.MatchEvaluator]{
+            param($m) $replacement
+        })
+        [IO.File]::WriteAllText($Runner, $source, [Text.UTF8Encoding]::new($false))
+    }
+
     function New-ControlledTalkingChild {
         param([string]$Runner, [string]$Directory, [switch]$Stderr, [switch]$Silent)
         Set-ControlledIdleClock -Runner $Runner -Directory $Directory
@@ -490,6 +520,7 @@ exit 0
         $testsDir = Join-Path $psDir "tests"
 
         $holderPidFile = Join-Path $scratchDir "holder-pid.txt"
+        Set-ReadyIdleClock -Runner $runnerCopy -ReadyFile $holderPidFile
 
         # The hung test spawns a process that inherits its stdout and stderr handles, so
         # killing the test does not close those pipes and the runner's pending reads
@@ -500,6 +531,7 @@ exit 0
         $syntheticContent = @'
 $holder = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 90' -NoNewWindow -PassThru
 Set-Content -LiteralPath "__PID_FILE__" -Value $holder.Id -Encoding ASCII
+[Console]::Out.WriteLine('HOLDER-READY')
 Start-Sleep -Seconds 90
 exit 0
 '@
@@ -533,7 +565,7 @@ exit 0
         $p.Dispose()
 
         if (Test-Path -LiteralPath $holderPidFile) {
-            # Empty when the runner killed the child between creating the file and writing it.
+            # The readiness line follows the PID write, so this file holds the PID here.
             $holderPid = ([string](Get-Content -LiteralPath $holderPidFile -Raw)).Trim()
             if ($holderPid -match '^\d+$') {
                 $holderProc = Get-Process -Id ([int]$holderPid) -ErrorAction SilentlyContinue
@@ -541,6 +573,8 @@ exit 0
             }
         }
 
+        Assert-Result -Name "leaked-pipe holder ready" -Condition ($output -match 'HOLDER-READY') `
+            -FailureMessage ("holder did not start: " + $output)
         Assert-Result -Name "leaked-pipe timeout report" -Condition ($output -match "FAIL  orphan-holder.tests.ps1 \(TIMEOUT after 2s\)") -FailureMessage ("expected timeout failure in output: " + $output)
         Assert-Result -Name "leaked-pipe exit code" -Condition ($exitCode -ne 0) -FailureMessage ("expected non-zero exit code, got " + $exitCode + ". Output: " + $output)
     }
@@ -904,6 +938,7 @@ exit 3
 
         $holderPidFile = Join-Path $scratchDir "holder-pid.txt"
         $holderCleanupPidFile = Join-Path $scratchDir "holder-cleanup-pid.txt"
+        Set-ReadyIdleClock -Runner $runnerCopy -ReadyFile $holderPidFile
 
         # Same leak as the serial case, and the reason the pool cannot simply wait for its
         # reads once a child is gone: killing the test does not close pipes a grandchild
