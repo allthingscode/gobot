@@ -309,7 +309,42 @@ try {
         return ($e -is [System.ComponentModel.Win32Exception] -and $e.NativeErrorCode -in @(2, 3))
     }
 
+    . (Join-Path $PSScriptRoot "lib/config-helpers.ps1")
     $tempPath = [System.IO.Path]::GetTempPath()
+    function Normalize-TestLogDirectory([string]$Path) {
+        $full = [IO.Path]::GetFullPath((Resolve-FilesystemPath -Path $Path))
+        $root = [IO.Path]::GetPathRoot($full)
+        if ($full.Length -gt $root.Length) {
+            $full = $full.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+        }
+        return $full
+    }
+    $runRoot = Normalize-TestLogDirectory (Get-TestRunRoot)
+    $logDirectory = if ($CRUCIBLE_TEST_ROOT_CREATED) {
+        Normalize-TestLogDirectory $tempPath
+    } else { $runRoot }
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else {
+        [StringComparison]::Ordinal
+    }
+    if ($CRUCIBLE_TEST_ROOT_CREATED -and ($logDirectory.Equals($runRoot, $comparison) -or
+        $logDirectory.StartsWith($runRoot + [IO.Path]::DirectorySeparatorChar, $comparison))) {
+        $logDirectory = [IO.Path]::GetDirectoryName($runRoot)
+    }
+    $failureLog = Join-Path $logDirectory ('crucible-test-failures-' +
+        [guid]::NewGuid().ToString('N') + '.log')
+    function Save-TestFailure {
+        param([string]$Name, [string]$Status, [string]$CleanupError, [string]$Output, [string]$ErrorText)
+
+        $entry = "Failure in: $Name`n$Status`n"
+        if ($CleanupError) { $entry += "Cleanup failed for ${Name}: $CleanupError`n" }
+        $entry += "--- Standard Output ---`n$Output`n--- Standard Error ---`n$ErrorText`n"
+        try {
+            [IO.File]::AppendAllText((Resolve-FilesystemPath -Path $failureLog), $entry,
+                [Text.UTF8Encoding]::new($false))
+        } catch {
+            Write-Host "Warning: Could not write failure log ${failureLog}: $_" -ForegroundColor Yellow
+        }
+    }
     $abandonedRoots = @(Get-ChildItem -Path $tempPath -Filter "crucible-test-run-*" -Directory -ErrorAction SilentlyContinue |
         Where-Object { Test-TestRunRootOrphaned -Directory $_ })
     $survivingRunRoots = @()
@@ -492,6 +527,7 @@ try {
             # stderr pipe block forever, and would also make a test that reports progress
             # on stderr look silent to the idle check below.
             $outLines = New-Object System.Collections.Generic.List[string]
+            $errLines = New-Object System.Collections.Generic.List[string]
             $outRead = $proc.StandardOutput.ReadLineAsync()
             $errRead = $proc.StandardError.ReadLineAsync()
             $idle = New-TestIdleClock
@@ -547,6 +583,7 @@ try {
                         $errRead = $null
                     } else {
                         Write-Host $line -ForegroundColor Red
+                        [void]$errLines.Add($line)
                         $idle.Restart()
                         $errRead = $proc.StandardError.ReadLineAsync()
                     }
@@ -575,6 +612,11 @@ try {
 
             if ($testFailed) {
                 $failedTests += $file.Name
+                $status = if ($isTimeout) { "Status: TIMEOUT after $($IdleTimeoutSeconds)s" }
+                elseif ($proc.ExitCode -ne 0) { "Status: Failed with Exit Code $($proc.ExitCode)" }
+                else { 'Status: Failed with output failure signature (Exit Code 0)' }
+                Save-TestFailure -Name $file.Name -Status $status -CleanupError $cleanupError `
+                    -Output $outText -ErrorText ($errLines -join "`n")
             } else {
                 $passCount++
             }
@@ -599,6 +641,7 @@ try {
         }
         Write-SurvivingRunRootSummary
         if ($failedTests.Count -gt 0) {
+            Write-Host "Failure log: $failureLog"
             $sortedFailed = @($failedTests | Sort-Object)
             Write-Host "Failed: $($sortedFailed.Count) ($($sortedFailed -join ', '))" -ForegroundColor Red
             $exitCode = 1
@@ -792,13 +835,16 @@ try {
             foreach ($item in $failedItems) {
                 Write-Host "--------------------------------------------------" -ForegroundColor Red
                 Write-Host "Failure in: $($item.File.Name)" -ForegroundColor Red
-                if ($item.IsTimeout) {
-                    Write-Host "Status: TIMEOUT after $($item.Timeout) seconds of silence" -ForegroundColor Red
+                $status = if ($item.IsTimeout) {
+                    "Status: TIMEOUT after $($item.Timeout) seconds of silence"
                 } elseif ($item.ExitCode -ne 0) {
-                    Write-Host "Status: Failed with Exit Code $($item.ExitCode) in $($item.Duration)s" -ForegroundColor Red
+                    "Status: Failed with Exit Code $($item.ExitCode) in $($item.Duration)s"
                 } else {
-                    Write-Host "Status: Failed with output failure signature (Exit Code 0) in $($item.Duration)s" -ForegroundColor Red
+                    "Status: Failed with output failure signature (Exit Code 0) in $($item.Duration)s"
                 }
+                Write-Host $status -ForegroundColor Red
+                Save-TestFailure -Name $item.File.Name -Status $status -CleanupError $item.CleanupError `
+                    -Output $item.Output -ErrorText $item.Error
                 Write-Host "--------------------------------------------------" -ForegroundColor Red
 
                 if ($item.CleanupError) {
@@ -847,6 +893,7 @@ try {
         }
         Write-SurvivingRunRootSummary
         if ($failedTests.Count -gt 0) {
+            Write-Host "Failure log: $failureLog"
             $sortedFailed = @($failedTests | Sort-Object)
             Write-Host "Failed: $($sortedFailed.Count) ($($sortedFailed -join ', '))" -ForegroundColor Red
             $exitCode = 1

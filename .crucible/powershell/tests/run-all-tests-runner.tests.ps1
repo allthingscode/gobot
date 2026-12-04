@@ -158,6 +158,142 @@ exit 0
         Assert-Result -Name "no skip line when nothing skipped" -Condition ($output -notmatch "Skipped:") -FailureMessage ("a run with no skipped test still reported a skip count: " + $output)
     }
 
+    foreach ($mode in @('parallel', 'serial')) {
+        $results += Run-Test -Name ("Failure details survive cleanup in $mode mode") -Body {
+            $scratchDir = Join-Path $tempRoot ("failure-log-" + $mode)
+            $psDir = Stage-RunnerScratch -Dir $scratchDir
+            $runnerCopy = Join-Path $psDir 'run-all-tests.ps1'
+            foreach ($number in 1..2) {
+                $body = @'
+. (Join-Path $PSScriptRoot '_harness.ps1')
+Run-Test -Name 'Planted case NUMBER' -Body {
+    Assert-Result 'Planted assertion NUMBER' $false 'planted message NUMBER'
+}
+[Console]::Error.WriteLine('planted stderr NUMBER')
+exit 1
+'@.Replace('NUMBER', [string]$number)
+                Set-Content -LiteralPath (Join-Path $psDir "tests/failure$number.tests.ps1") `
+                    -Value $body -Encoding UTF8
+            }
+            Set-Content -LiteralPath (Join-Path $psDir 'tests/silent-exit.tests.ps1') `
+                -Value 'exit 3' -Encoding UTF8
+            # Keep the created runner root and its sibling log inside this fixture.
+            foreach ($path in @($runnerCopy, (Join-Path $psDir 'tests/_harness.ps1'))) {
+                $source = [IO.File]::ReadAllText($path)
+                $tempCall = '[System.IO.Path]::Get' + 'TempPath()'
+                Assert-Result 'scratch temp seam exists' ($source.Contains($tempCall)) $path
+                $source = $source.Replace($tempCall, ("'" + $scratchDir.Replace("'", "''") + "'"))
+                [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+            }
+            $oldRunRoot = $env:CRUCIBLE_TEST_ROOT
+            try {
+                $env:CRUCIBLE_TEST_ROOT = $null
+                $modeArgs = @(if ($mode -eq 'serial') { '-Serial' })
+                $run = Invoke-ExternalCommand {
+                    & (Get-PwshCommand) -NoProfile -File $runnerCopy @modeArgs
+                }
+            } finally {
+                $env:CRUCIBLE_TEST_ROOT = $oldRunRoot
+            }
+            Assert-Result 'planted failures fail the run' ($run.ExitCode -ne 0) $run.Output
+            $match = [regex]::Match($run.Output, '(?m)^Failure log: (.+)\r?$')
+            Assert-Result 'failure log path is printed' $match.Success $run.Output
+            $logPath = $match.Groups[1].Value.Trim()
+            Assert-Result 'failure log path is absolute' ([IO.Path]::IsPathRooted($logPath)) $logPath
+            Assert-Result 'failure log is beside the run root' ((Split-Path -Parent $logPath) -eq $scratchDir) $logPath
+            Assert-Result 'failure log exists after cleanup' (Test-Path -LiteralPath $logPath) $logPath
+            $log = [IO.File]::ReadAllText($logPath)
+            foreach ($number in 1..2) {
+                $entry = [regex]::Match($log, "(?ms)^Failure in: failure$number\.tests\.ps1`n.*?(?=^Failure in: |\z)").Value
+                Assert-Result "case $number is in its entry" ($entry.Contains("Planted case $number")) $log
+                Assert-Result "message $number is in its entry" ($entry.Contains("planted message $number")) $log
+                Assert-Result "stderr $number is in its entry" ($entry.Contains("planted stderr $number")) $log
+            }
+            $entry = [regex]::Match($log, '(?ms)^Failure in: silent-exit\.tests\.ps1
+.*?(?=^Failure in: |\z)').Value
+            Assert-Result 'silent exit has status' ($entry -match 'Status: Failed with Exit Code 3') $log
+
+        }
+    }
+
+    foreach ($mode in @('parallel', 'serial')) {
+        $results += Run-Test -Name "Inherited run root contains failure log ($mode)" -Body {
+            $scratchDir = Join-Path $tempRoot ("inherited-log-" + $mode)
+            $psDir = Stage-RunnerScratch -Dir $scratchDir
+            $runRoot = Join-Path $scratchDir 'inherited-root'
+            New-Item -ItemType Directory -Path $runRoot | Out-Null
+            Set-Content -LiteralPath (Join-Path $psDir 'tests/fail.tests.ps1') -Value 'exit 3' -Encoding UTF8
+            $oldRunRoot = $env:CRUCIBLE_TEST_ROOT
+            try {
+                $env:CRUCIBLE_TEST_ROOT = $runRoot
+                $modeArgs = @(if ($mode -eq 'serial') { '-Serial' })
+                $run = Invoke-ExternalCommand {
+                    & (Get-PwshCommand) -NoProfile -File (Join-Path $psDir 'run-all-tests.ps1') @modeArgs
+                }
+            } finally {
+                $env:CRUCIBLE_TEST_ROOT = $oldRunRoot
+            }
+            $match = [regex]::Match($run.Output, '(?m)^Failure log: (.+)\r?$')
+            Assert-Result 'nested runner fails and prints a log' ($run.ExitCode -ne 0 -and $match.Success) $run.Output
+            $logPath = $match.Groups[1].Value.Trim()
+            Assert-Result 'log is inside inherited root' ((Split-Path -Parent $logPath) -eq $runRoot) $logPath
+            Assert-Result 'nested log exists' (Test-Path -LiteralPath $logPath) $logPath
+            $outside = @(Get-ChildItem -LiteralPath $scratchDir -Filter 'crucible-test-failures-*.log')
+            Assert-Result 'no log outside inherited root' ($outside.Count -eq 0) $run.Output
+        }
+    }
+
+    foreach ($mode in @('parallel', 'serial')) {
+        $results += Run-Test -Name "Log write failure does not interrupt the run ($mode)" -Body {
+            $scratchDir = Join-Path $tempRoot ("unwritable-log-" + $mode)
+            $psDir = Stage-RunnerScratch -Dir $scratchDir
+            $runnerCopy = Join-Path $psDir 'run-all-tests.ps1'
+            $source = [IO.File]::ReadAllText($runnerCopy)
+            $source = $source.Replace('    function Save-TestFailure {',
+                "    `$failureLog = `$runRoot`n    function Save-TestFailure {")
+            [IO.File]::WriteAllText($runnerCopy, $source, [Text.UTF8Encoding]::new($false))
+            foreach ($number in 1..2) {
+                Set-Content -LiteralPath (Join-Path $psDir "tests/fail$number.tests.ps1") `
+                    -Value 'exit 3' -Encoding UTF8
+            }
+            $modeArgs = @(if ($mode -eq 'serial') { '-Serial' })
+            $run = Invoke-ExternalCommand {
+                & (Get-PwshCommand) -NoProfile -File $runnerCopy @modeArgs
+            }
+            Assert-Result 'write failure preserves exit code' ($run.ExitCode -eq 1) $run.Output
+            Assert-Result 'write failure warns' ($run.Output -match 'Warning: Could not write failure log') $run.Output
+            Assert-Result 'both failures reach summary' ($run.Output -match 'Failed: 2 \(fail1.tests.ps1, fail2.tests.ps1\)') $run.Output
+        }
+    }
+
+    $results += Run-Test -Name 'Linux wrapper translates failure paths and preserves exit code' -Body {
+        $wrapper = [IO.File]::ReadAllText((Join-Path $REPO_ROOT 'scripts/test-linux.ps1'))
+        $start = $wrapper.IndexOf('Invoke-WslBash $runScript | ForEach-Object {')
+        $end = $wrapper.IndexOf('$runCodes = Get-LinuxLegRunExitCodes', $start)
+        Assert-Result 'wrapper output handling found' ($start -ge 0 -and $end -gt $start) $wrapper
+        $snippet = $wrapper.Substring($start, $end - $start)
+        $fixture = @'
+function Invoke-WslBash($Script) {
+    Write-Output 'ordinary output'
+    Write-Output 'Failure log: /tmp/crucible-test-failures-abc.log'
+    $script:wslBashExitCode = 3
+}
+function Invoke-Wsl($WslArgs) {
+    $global:LASTEXITCODE = 0
+    return '\\wsl.localhost\Test Distro\tmp\crucible-test-failures-abc.log'
+}
+$runScript = 'fixture'
+'@
+        $fixturePath = Join-Path $tempRoot 'linux-wrapper-fixture.ps1'
+        [IO.File]::WriteAllText($fixturePath, ($fixture + "`n" + $snippet + "`nexit `$exitCode`n"),
+            [Text.UTF8Encoding]::new($false))
+        $run = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $fixturePath }
+        Assert-Result 'normal output is retained' ($run.Output -match 'ordinary output') $run.Output
+        $expected = 'Failure log: \\wsl.localhost\Test Distro\tmp\crucible-test-failures-abc.log'
+        Assert-Result 'Windows path is printed' ($run.Output.Contains($expected)) $run.Output
+        Assert-Result 'suite exit code survives conversion' ($run.ExitCode -eq 3) $run.Output
+    }
+
     # Item 102. A test whose precondition cannot exist on the running platform is neither a pass
     # nor a failure, and before this there was no third answer: run-lock.tests.ps1 asserted its
     # Windows-only precondition on purpose, so it failed every Linux run. Both modes are exercised
