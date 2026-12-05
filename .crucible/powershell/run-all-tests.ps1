@@ -46,7 +46,13 @@ if ($null -ne $shardOption -or $null -ne $countOption) {
 # The outer finally covers preflight exits as well as child failures, so a partial
 # run always leaves its full-suite reminder as the last line. TODO item 201.
 try {
-if (-not $List) { $env:CRUCIBLE_SKIP_PROVENANCE = 'true' }
+if (-not $List) {
+    $env:CRUCIBLE_SKIP_PROVENANCE = 'true'
+    # Avoid shared pwsh startup-profile crashes in child processes (item 431).
+    if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('DOTNET_MultiCoreJitMinNumCpus'))) {
+        $env:DOTNET_MultiCoreJitMinNumCpus = '1024'
+    }
+}
 
 # Remove-Item reports most refusals inside a recursive delete (a file another process holds
 # open, an entry it may not delete) as non-terminating errors, which SilentlyContinue

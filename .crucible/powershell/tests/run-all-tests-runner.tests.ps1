@@ -130,6 +130,37 @@ __FINISH__
         return $body.Replace('__CLOCK_DIR__', $Directory.Replace("'", "''")).Replace('__WRITE_PROGRESS__', $write).Replace('__FINISH__', $finish)
     }
 
+    foreach ($mode in @('parallel', 'serial')) {
+        foreach ($value in @('', '2048')) {
+            $results += Run-Test -Name "Child inherits JIT setting ($mode, caller='$value')" -Body {
+                $scratchDir = Join-Path $tempRoot "jit-$mode-$value"
+                $psDir = Stage-RunnerScratch -Dir $scratchDir
+                $witness = Join-Path $scratchDir 'jit-value.txt'
+                $body = '[IO.File]::WriteAllText(''' + $witness.Replace("'", "''") +
+                    ''', [string]$env:DOTNET_MultiCoreJitMinNumCpus)'
+                [IO.File]::WriteAllText((Join-Path $psDir 'tests/jit.tests.ps1'), $body,
+                    [Text.UTF8Encoding]::new($false))
+                $previous = $env:DOTNET_MultiCoreJitMinNumCpus
+                try {
+                    $env:DOTNET_MultiCoreJitMinNumCpus = $value
+                    Assert-Result 'caller value is present' `
+                        ($null -ne [Environment]::GetEnvironmentVariable('DOTNET_MultiCoreJitMinNumCpus')) `
+                        'expected the caller environment variable to be present'
+                    $runnerArgs = @('-NoProfile', '-File', (Join-Path $psDir 'run-all-tests.ps1'))
+                    if ($mode -eq 'serial') { $runnerArgs += '-Serial' }
+                    $run = Invoke-ExternalCommand { & (Get-PwshCommand) @runnerArgs }
+                } finally {
+                    $env:DOTNET_MultiCoreJitMinNumCpus = $previous
+                }
+                $expected = if ($value) { $value } else { '1024' }
+                Assert-Result 'runner succeeds' ($run.ExitCode -eq 0) $run.Output
+                $observed = [IO.File]::ReadAllText($witness)
+                Assert-Result 'child sees JIT setting' ($observed -eq $expected) `
+                    "expected $expected, got '$observed'"
+            }
+        }
+    }
+
     $results += Run-Test -Name "Exits non-zero when zero test files discovered (parallel mode)" -Body {
         $scratchDir = Join-Path $tempRoot "parallel-empty"
         $psDir = Stage-RunnerScratch -Dir $scratchDir

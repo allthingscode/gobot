@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "source_commit": "1f6fc6515de92fa578ea9ead91b71ad82f27541f",
+  "source_commit": "a000d7b75084c4f939eebe7c850dff517e152467",
   "files": {
     "docs/agent-discovery.md": {
       "hash": "8867cdbfac9a02236c68b090a09b0a2f4b740de47caf8c00f864c58a1a9174c8",
@@ -375,8 +375,8 @@
       "base_hash": "1284d1df73ad9d797cbbacf7a4f293a8d207bc18665632ab232280854b136080"
     },
     "powershell/run-all-tests.ps1": {
-      "hash": "d3c2f5b1695ec0b5a75416298d7fe95bef6bd7bda70f0ee60758ffef38a8b187",
-      "base_hash": "d3c2f5b1695ec0b5a75416298d7fe95bef6bd7bda70f0ee60758ffef38a8b187"
+      "hash": "97252599336597a517c3babd2b4a63db5cda814f15516d239274e6130e3ef2d0",
+      "base_hash": "97252599336597a517c3babd2b4a63db5cda814f15516d239274e6130e3ef2d0"
     },
     "powershell/run-isolated-checks.ps1": {
       "hash": "39a10283f268ccbd50b5ed853399acaf2a5f08af2cb729182322d79cc8246ac4",
@@ -799,8 +799,8 @@
       "base_hash": "29115dbc3b93ca2630f2415bb54bf82a4ed0b85d28a423abb007df72923653c6"
     },
     "powershell/tests/run-all-tests-runner.tests.ps1": {
-      "hash": "e14e3af91a312af7d614c7b59e919fc4999837bdb93e5534ba9ebc045ebfcbdf",
-      "base_hash": "e14e3af91a312af7d614c7b59e919fc4999837bdb93e5534ba9ebc045ebfcbdf"
+      "hash": "a0e1180772cbba6a57d15a4c803d99cd671e1a5c54c0e0e5443f4ee434908b22",
+      "base_hash": "a0e1180772cbba6a57d15a4c803d99cd671e1a5c54c0e0e5443f4ee434908b22"
     },
     "powershell/tests/run-all-tests-serial-marker.tests.ps1": {
       "hash": "6cf6b86202d353bae04c56752638400b24e093d4c17abd3488b58ac00d39dee0",
