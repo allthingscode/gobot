@@ -323,7 +323,8 @@ exit 1
             }
             Assert-Result 'write failure preserves exit code' ($run.ExitCode -eq 1) $run.Output
             Assert-Result 'write failure warns' ($run.Output -match 'Warning: Could not write failure log') $run.Output
-            Assert-Result 'both failures reach summary' ($run.Output -match 'Failed: 2 \(fail1.tests.ps1, fail2.tests.ps1\)') $run.Output
+            Assert-Result 'both failures reach summary' (
+                $run.Output -match 'Failed: 2 \(fail1.tests.ps1, fail2.tests.ps1\)') $run.Output
         }
     }
 
@@ -331,28 +332,43 @@ exit 1
         $wrapper = [IO.File]::ReadAllText((Join-Path $REPO_ROOT 'scripts/test-linux.ps1'))
         $start = $wrapper.IndexOf('Invoke-WslBash $runScript | ForEach-Object {')
         $end = $wrapper.IndexOf('$runCodes = Get-LinuxLegRunExitCodes', $start)
-        Assert-Result 'wrapper output handling found' ($start -ge 0 -and $end -gt $start) $wrapper
+        $functionStart = $wrapper.IndexOf('function Invoke-WslBash(')
+        $functionEnd = $wrapper.IndexOf('function Get-WslBash(', $functionStart)
+        $syncEnd = $wrapper.IndexOf('# Guard against HEAD', $end)
+        Assert-Result 'wrapper output handling found' ($start -ge 0 -and $end -gt $start -and
+            $functionStart -ge 0 -and $functionEnd -gt $functionStart -and $syncEnd -gt $end) $wrapper
+        $bashFunction = $wrapper.Substring($functionStart, $functionEnd - $functionStart)
         $snippet = $wrapper.Substring($start, $end - $start)
-        $fixture = @'
-function Invoke-WslBash($Script) {
+        $syncExit = $wrapper.Substring($end, $syncEnd - $end)
+        $libPath = (Join-Path $REPO_ROOT 'powershell/lib/linux-leg-stamp.ps1').Replace("'", "''")
+        $fixture = ". '$libPath'`n" + @'
+function Invoke-Wsl($WslArgs) {
+    if ($WslArgs[1] -eq 'wslpath') {
+        $global:LASTEXITCODE = 0
+        return '\\wsl.localhost\Test Distro\tmp\crucible-test-failures-abc.log'
+    }
     Write-Output 'ordinary output'
     Write-Output 'Failure log: /tmp/crucible-test-failures-abc.log'
-    $script:wslBashExitCode = 3
-}
-function Invoke-Wsl($WslArgs) {
-    $global:LASTEXITCODE = 0
-    return '\\wsl.localhost\Test Distro\tmp\crucible-test-failures-abc.log'
+    $global:LASTEXITCODE = 3
 }
 $runScript = 'fixture'
 '@
         $fixturePath = Join-Path $tempRoot 'linux-wrapper-fixture.ps1'
-        [IO.File]::WriteAllText($fixturePath, ($fixture + "`n" + $snippet + "`nexit `$exitCode`n"),
+        [IO.File]::WriteAllText($fixturePath, ($fixture + "`n" + $bashFunction + "`n" +
+            $snippet + "`nexit `$exitCode`n"),
             [Text.UTF8Encoding]::new($false))
         $run = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $fixturePath }
         Assert-Result 'normal output is retained' ($run.Output -match 'ordinary output') $run.Output
         $expected = 'Failure log: \\wsl.localhost\Test Distro\tmp\crucible-test-failures-abc.log'
         Assert-Result 'Windows path is printed' ($run.Output.Contains($expected)) $run.Output
-        Assert-Result 'suite exit code survives conversion' ($run.ExitCode -eq 3) $run.Output
+        $suiteRun = $run
+        [IO.File]::WriteAllText($fixturePath, ($fixture + "`n" + $bashFunction + "`n" +
+            '$SyncOnly = $true' + "`n" + $snippet + "`n" + $syncExit),
+            [Text.UTF8Encoding]::new($false))
+        $run = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $fixturePath }
+        Assert-Result 'sync-only failure preserves exit code' ($run.ExitCode -eq 3) $run.Output
+        Assert-Result 'suite exit code survives conversion' (
+            $suiteRun.ExitCode -eq 3) $suiteRun.Output
     }
 
     # Item 102. A test whose precondition cannot exist on the running platform is neither a pass

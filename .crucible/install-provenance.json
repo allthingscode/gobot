@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "source_commit": "a69c6d162c3605ce7e418d18a7c6ccfc954065d7",
+  "source_commit": "ddc3c34c93a9de6474d8c38f732d653986b12518",
   "files": {
     "docs/agent-discovery.md": {
       "hash": "8867cdbfac9a02236c68b090a09b0a2f4b740de47caf8c00f864c58a1a9174c8",
@@ -527,8 +527,8 @@
       "base_hash": "58ec90a4592ea10b6c7edf89b78800ff2921b83c839d9d3e63981e755e7cc889"
     },
     "powershell/tests/crucible-gates-human.tests.ps1": {
-      "hash": "f0a03996e5cbff35ccd1946dfb1617bd5b829771e16ce7f3dc9889629be955ee",
-      "base_hash": "f0a03996e5cbff35ccd1946dfb1617bd5b829771e16ce7f3dc9889629be955ee"
+      "hash": "4dfa332ede6e1aafe217051949e66cf162c933fb68d25fc4839cd6dccb1b6286",
+      "base_hash": "4dfa332ede6e1aafe217051949e66cf162c933fb68d25fc4839cd6dccb1b6286"
     },
     "powershell/tests/crucible-gates-integrity.tests.ps1": {
       "hash": "fbe59484938d0c7fbcdd8a71cec2f1d046ee4834eae73c4338cb94da782770cf",
@@ -799,8 +799,8 @@
       "base_hash": "29115dbc3b93ca2630f2415bb54bf82a4ed0b85d28a423abb007df72923653c6"
     },
     "powershell/tests/run-all-tests-runner.tests.ps1": {
-      "hash": "766264ab0477b71512a5b655eb2dc76167a4677dfcf15ead2e49ebadba685374",
-      "base_hash": "766264ab0477b71512a5b655eb2dc76167a4677dfcf15ead2e49ebadba685374"
+      "hash": "e585ece7b9a87d0a388f8ca7bcfbafe6dd92c8e0df4a66a735afa61bb1ead365",
+      "base_hash": "e585ece7b9a87d0a388f8ca7bcfbafe6dd92c8e0df4a66a735afa61bb1ead365"
     },
     "powershell/tests/run-all-tests-serial-marker.tests.ps1": {
       "hash": "6cf6b86202d353bae04c56752638400b24e093d4c17abd3488b58ac00d39dee0",

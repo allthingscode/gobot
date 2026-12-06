@@ -2883,6 +2883,29 @@ try { Invoke-HumanGate -Context `$ctx } finally { Pop-Location }
         Assert-Result -Name "menu and accepted decision both identify a clean gate" -Condition ($menu -match 'Gate is clean: 1 alone accepts' -and $record.reason_source -eq 'generated') -FailureMessage ("Menu: " + $menu + " Record: " + ($record | ConvertTo-Json))
     }
 
+    $results += Run-Test -Name "Item 434 deployment rework menu identifies an unclean gate" -Body {
+        $root = Join-Path $tempRoot "item434-menu-rework"
+        $ctx = New-TestContext -TempRoot $root -TaskId "F-434M"
+        $ctx.Handoff = [PSCustomObject]@{
+            task_id = "F-434M"; source_phase = "deployment"; target_phase = "implementation"
+        }
+        $reviewDir = Join-Path $ctx.SessionDir "F-434M/verification"
+        New-Item -ItemType Directory -Path $reviewDir -Force | Out-Null
+        "---`nreview_decision: APPROVED`nacceptance_criteria_met: true`nblocker_count: 0`n---`n" |
+            Set-Content -LiteralPath (Join-Path $reviewDir "review_report.md") -Encoding utf8
+        "integration check: unavailable" |
+            Set-Content -LiteralPath (Join-Path $reviewDir "checks-not-run.txt") -Encoding utf8
+        $menuPath = Join-Path $root "menu.txt"
+        Write-GatePendingSurface -Context $ctx -RepoRoot $root -SessionDir $ctx.SessionDir `
+            -TaskId "F-434M" -PendingFilePath $menuPath -TaskBranchExists $false `
+            -NoCodeReviewHint "No code changes" -AcceptDesc "accept the work"
+        $menu = Get-Content -LiteralPath $menuPath -Raw
+        Assert-Result -Name "menu identifies the unclean check" -Condition (
+            $menu -match 'Gate is not clean' -and $menu -match 'NOT RUN check' -and
+            $menu -match 'integration check: unavailable' -and
+            $menu -notmatch '1 alone accepts') -FailureMessage $menu
+    }
+
     # TODO item 192: drive both entry paths, since testing the predicate alone cannot
     # catch a filled decision file bypassing it. The action marker catches dispatch
     # even when there is no task branch or backlog for the action to change.
