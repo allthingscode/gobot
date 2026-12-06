@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "source_commit": "a000d7b75084c4f939eebe7c850dff517e152467",
+  "source_commit": "a69c6d162c3605ce7e418d18a7c6ccfc954065d7",
   "files": {
     "docs/agent-discovery.md": {
       "hash": "8867cdbfac9a02236c68b090a09b0a2f4b740de47caf8c00f864c58a1a9174c8",
@@ -799,8 +799,8 @@
       "base_hash": "29115dbc3b93ca2630f2415bb54bf82a4ed0b85d28a423abb007df72923653c6"
     },
     "powershell/tests/run-all-tests-runner.tests.ps1": {
-      "hash": "a0e1180772cbba6a57d15a4c803d99cd671e1a5c54c0e0e5443f4ee434908b22",
-      "base_hash": "a0e1180772cbba6a57d15a4c803d99cd671e1a5c54c0e0e5443f4ee434908b22"
+      "hash": "766264ab0477b71512a5b655eb2dc76167a4677dfcf15ead2e49ebadba685374",
+      "base_hash": "766264ab0477b71512a5b655eb2dc76167a4677dfcf15ead2e49ebadba685374"
     },
     "powershell/tests/run-all-tests-serial-marker.tests.ps1": {
       "hash": "6cf6b86202d353bae04c56752638400b24e093d4c17abd3488b58ac00d39dee0",

@@ -544,70 +544,119 @@ exit 0
         Assert-Result -Name "stderr talking child has no timeout report" -Condition ($output -notmatch "TIMEOUT") -FailureMessage ("did not expect timeout in output: " + $output)
     }
 
-    $results += Run-Test -Name "Serial mode gives up on a timed-out child that leaked its pipes" -Body {
-        $scratchDir = Join-Path $tempRoot "serial-orphan-holder"
+    function Test-LeakedPipeTimeout {
+        param([switch]$Parallel)
+
+        $mode = if ($Parallel) { 'parallel' } else { 'serial' }
+        $scratchDir = Join-Path $tempRoot "$mode-orphan-holder"
         $psDir = Stage-RunnerScratch -Dir $scratchDir
-        $runnerCopy = Join-Path $psDir "run-all-tests.ps1"
-        $testsDir = Join-Path $psDir "tests"
+        $runnerCopy = Join-Path $psDir 'run-all-tests.ps1'
+        $holderPidFile = Join-Path $scratchDir 'holder-pid.txt'
+        $readyFile = Join-Path $scratchDir 'ready.txt'
+        $intermediate = Join-Path $scratchDir 'intermediate.ps1'
+        Set-ReadyIdleClock -Runner $runnerCopy -ReadyFile $readyFile
 
-        $holderPidFile = Join-Path $scratchDir "holder-pid.txt"
-        Set-ReadyIdleClock -Runner $runnerCopy -ReadyFile $holderPidFile
-
-        # The hung test spawns a process that inherits its stdout and stderr handles, so
-        # killing the test does not close those pipes and the runner's pending reads
-        # never complete. A runner that waits for end of stream after the kill hangs on
-        # exactly the case the idle timeout exists to break, so the timeout has to stop
-        # reading rather than wait. This test is run as a bounded process for that
-        # reason: a regression here hangs the runner, and must not hang the suite too.
-        $syntheticContent = @'
-$holder = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 90' -NoNewWindow -PassThru
-Set-Content -LiteralPath "__PID_FILE__" -Value $holder.Id -Encoding ASCII
-[Console]::Out.WriteLine('HOLDER-READY')
-Start-Sleep -Seconds 90
-exit 0
+        # The intermediate inherits both pipes, starts the holder with those handles,
+        # records its PID, and exits. The test waits for that exit before announcing
+        # readiness, so the holder is orphaned before the runner kills the test tree.
+        $launcher = @'
+# Own hidden console: the test's console host dies in the tree kill and would take a
+# holder sharing that console with it. The std handles are still inherited.
+$holderInfo = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+foreach ($a in '-NoProfile', '-Command', 'Start-Sleep -Seconds 300') {
+    $holderInfo.ArgumentList.Add($a)
+}
+$holderInfo.UseShellExecute = $false
+$holderInfo.CreateNoWindow = $true
+$holder = [Diagnostics.Process]::Start($holderInfo)
+try {
+    [IO.File]::WriteAllText('__HOLDER_PID__', [string]$holder.Id)
+} catch {
+    try { $holder.Kill() } catch {}
+    throw
+}
 '@
-        $syntheticContent = $syntheticContent.Replace("__PID_FILE__", $holderPidFile)
-        Set-Content -LiteralPath (Join-Path $testsDir "orphan-holder.tests.ps1") -Value $syntheticContent -Encoding UTF8
+        $launcher = $launcher.Replace('__HOLDER_PID__', $holderPidFile.Replace("'", "''"))
+        [IO.File]::WriteAllText($intermediate, $launcher, [Text.UTF8Encoding]::new($false))
+        $child = @'
+$launcher = Start-Process -FilePath (Get-Process -Id $PID).Path -NoNewWindow -PassThru `
+    -ArgumentList '-NoProfile','-File','"__INTERMEDIATE__"'
+if (-not $launcher.WaitForExit(30000)) { throw 'launcher did not exit' }
+$stream = [IO.File]::Open('__READY_FILE__', [IO.FileMode]::Create,
+    [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+[Console]::Out.WriteLine('HOLDER-READY')
+Start-Sleep -Seconds 300
+$stream.Dispose()
+'@
+        $child = $child.Replace('__INTERMEDIATE__', $intermediate.Replace("'", "''"))
+        $child = $child.Replace('__READY_FILE__', $readyFile.Replace("'", "''"))
+        $testFile = Join-Path $psDir 'tests/orphan-holder.tests.ps1'
+        [IO.File]::WriteAllText($testFile, $child, [Text.UTF8Encoding]::new($false))
 
         $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = (Get-PwshCommand)
-        $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$runnerCopy`" -Serial -IdleTimeoutSeconds 2"
+        $psi.FileName = Get-PwshCommand
+        $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$runnerCopy`""
+        if (-not $Parallel) { $psi.Arguments += ' -Serial' }
+        $psi.Arguments += ' -IdleTimeoutSeconds 2'
         $psi.UseShellExecute = $false
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
         $psi.CreateNoWindow = $true
-
         $p = New-Object System.Diagnostics.Process
         $p.StartInfo = $psi
-        [void]$p.Start()
-        $outTask = $p.StandardOutput.ReadToEndAsync()
-        $errTask = $p.StandardError.ReadToEndAsync()
-
-        $exited = $p.WaitForExit(60000)
-        if (-not $exited) {
-            try { $p.Kill() } catch {}
-            $p.WaitForExit()
-        }
-
-        $output = $outTask.Result
-        if ($null -eq $output) { $output = "" }
-
-        $exitCode = $p.ExitCode
-        $p.Dispose()
-
-        if (Test-Path -LiteralPath $holderPidFile) {
-            # The readiness line follows the PID write, so this file holds the PID here.
-            $holderPid = ([string](Get-Content -LiteralPath $holderPidFile -Raw)).Trim()
-            if ($holderPid -match '^\d+$') {
-                $holderProc = Get-Process -Id ([int]$holderPid) -ErrorAction SilentlyContinue
-                if ($null -ne $holderProc) { try { $holderProc.Kill() } catch {} }
+        $started = $false
+        $holderStopped = $false
+        $runnerStart = [datetime]::Now
+        try {
+            $started = $p.Start()
+            $outTask = $p.StandardOutput.ReadToEndAsync()
+            $errTask = $p.StandardError.ReadToEndAsync()
+            $exited = $p.WaitForExit(60000)
+            Assert-Result 'leaked-pipe runner exits within its bound' $exited 'runner hung'
+            $holderPid = 0
+            if (Test-Path -LiteralPath $holderPidFile) {
+                [void][int]::TryParse([IO.File]::ReadAllText($holderPidFile), [ref]$holderPid)
             }
+            $holder = if ($holderPid -gt 0) {
+                Get-Process -Id $holderPid -ErrorAction SilentlyContinue
+            }
+            Assert-Result 'leaked-pipe holder survives the tree kill' ($null -ne $holder) `
+                "holder PID $holderPid is not alive"
+            if ($holder.StartTime -ge $runnerStart) { $holder.Kill() }
+            $holderStopped = $holder.WaitForExit(5000)
+            Assert-Result 'runner output reads complete' `
+                ([System.Threading.Tasks.Task]::WaitAll(
+                    [System.Threading.Tasks.Task[]]@($outTask, $errTask), 5000)) `
+                'runner output remained open after holder cleanup'
+            $output = $outTask.Result
+            Assert-Result 'leaked-pipe holder ready' ($output -match 'HOLDER-READY') $output
+            Assert-Result 'leaked-pipe timeout report' `
+                ($output -match 'FAIL  orphan-holder.tests.ps1 \(TIMEOUT after 2s\)') $output
+            Assert-Result 'leaked-pipe exit code' ($p.ExitCode -ne 0) $output
+        } finally {
+            if ($started -and -not $p.HasExited) {
+                try { $p.Kill($true) } catch {}
+                [void]$p.WaitForExit(5000)
+            }
+            if (-not $holderStopped -and (Test-Path -LiteralPath $holderPidFile)) {
+                # The PID writer is never killed; ReadAllText and TryParse handle incomplete data.
+                $holderPid = 0
+                if ([int]::TryParse([IO.File]::ReadAllText($holderPidFile), [ref]$holderPid) `
+                    -and $holderPid -gt 0) {
+                    $holder = Get-Process -Id $holderPid -ErrorAction SilentlyContinue
+                    if ($null -ne $holder) {
+                        try {
+                            if ($holder.StartTime -ge $runnerStart) { $holder.Kill() }
+                        } catch {}
+                    }
+                }
+            }
+            $p.Dispose()
         }
+    }
 
-        Assert-Result -Name "leaked-pipe holder ready" -Condition ($output -match 'HOLDER-READY') `
-            -FailureMessage ("holder did not start: " + $output)
-        Assert-Result -Name "leaked-pipe timeout report" -Condition ($output -match "FAIL  orphan-holder.tests.ps1 \(TIMEOUT after 2s\)") -FailureMessage ("expected timeout failure in output: " + $output)
-        Assert-Result -Name "leaked-pipe exit code" -Condition ($exitCode -ne 0) -FailureMessage ("expected non-zero exit code, got " + $exitCode + ". Output: " + $output)
+    $results += Run-Test -Name "Serial mode gives up on a timed-out child that leaked its pipes" -Body {
+        Test-LeakedPipeTimeout
     }
 
     $results += Run-Test -Name "Serial mode streams child output before the child exits" -Body {
@@ -962,90 +1011,7 @@ exit 3
     }
 
     $results += Run-Test -Name "Parallel mode gives up on a timed-out child that leaked its pipes" -Body {
-        $scratchDir = Join-Path $tempRoot "parallel-orphan-holder"
-        $psDir = Stage-RunnerScratch -Dir $scratchDir
-        $runnerCopy = Join-Path $psDir "run-all-tests.ps1"
-        $testsDir = Join-Path $psDir "tests"
-
-        $holderPidFile = Join-Path $scratchDir "holder-pid.txt"
-        $holderCleanupPidFile = Join-Path $scratchDir "holder-cleanup-pid.txt"
-        Set-ReadyIdleClock -Runner $runnerCopy -ReadyFile $holderPidFile
-
-        # Same leak as the serial case, and the reason the pool cannot simply wait for its
-        # reads once a child is gone: killing the test does not close pipes a grandchild
-        # inherited, so a pool that reads to end of stream after the kill hangs on exactly
-        # the case the timeout exists to break. Run as a bounded process because a
-        # regression here hangs the runner, and must not hang the suite with it.
-        $syntheticContent = @'
-$holder = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 90' -NoNewWindow -PassThru
-# Keep a separate cleanup PID while forcing the real PID write to be interrupted.
-Set-Content -LiteralPath "__CLEANUP_PID_FILE__" -Value $holder.Id -Encoding ASCII
-$pidStream = [IO.File]::Open("__PID_FILE__", [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
-[Console]::Out.WriteLine('PID-FILE-CREATED-BEFORE-WRITE')
-Start-Sleep -Seconds 90
-$pidBytes = [Text.Encoding]::ASCII.GetBytes([string]$holder.Id)
-$pidStream.Write($pidBytes, 0, $pidBytes.Length)
-$pidStream.Dispose()
-Start-Sleep -Seconds 90
-exit 0
-'@
-        $syntheticContent = $syntheticContent.Replace("__PID_FILE__", $holderPidFile).Replace("__CLEANUP_PID_FILE__", $holderCleanupPidFile)
-        Set-Content -LiteralPath (Join-Path $testsDir "parallel-orphan.tests.ps1") -Value $syntheticContent -Encoding UTF8
-
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = (Get-PwshCommand)
-        $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$runnerCopy`" -IdleTimeoutSeconds 2"
-        $psi.UseShellExecute = $false
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.CreateNoWindow = $true
-
-        $p = New-Object System.Diagnostics.Process
-        $p.StartInfo = $psi
-        [void]$p.Start()
-        $outTask = $p.StandardOutput.ReadToEndAsync()
-        [void]$p.StandardError.ReadToEndAsync()
-
-        $exited = $p.WaitForExit(60000)
-        if (-not $exited) {
-            try { $p.Kill() } catch {}
-            $p.WaitForExit()
-        }
-
-        $output = $outTask.Result
-        if ($null -eq $output) { $output = "" }
-
-        $exitCode = $p.ExitCode
-        $p.Dispose()
-
-        # Reap the holder before exercising the production fixture's fallible read,
-        # so the intended regression failure cannot skip its cleanup.
-        if (Test-Path -LiteralPath $holderCleanupPidFile) {
-            $cleanupPidText = [IO.File]::ReadAllText($holderCleanupPidFile).Trim()
-            if ($cleanupPidText -match '^\d+$') {
-                $cleanupProc = Get-Process -Id ([int]$cleanupPidText) -ErrorAction SilentlyContinue
-                if ($null -ne $cleanupProc) { try { $cleanupProc.Kill() } catch {} }
-            }
-        }
-
-        Assert-Result -Name "parallel leaked-pipe fixture reached PID write window" -Condition ($output -match 'PID-FILE-CREATED-BEFORE-WRITE') -FailureMessage ("fixture did not reach the forced write window. Output: " + $output)
-        Assert-Result -Name "parallel leaked-pipe PID file exists but is empty" -Condition ((Test-Path -LiteralPath $holderPidFile) -and (Get-Item -LiteralPath $holderPidFile).Length -eq 0) -FailureMessage "expected timeout to interrupt the PID write after file creation"
-        $rawHolderPid = Get-Content -LiteralPath $holderPidFile -Raw
-        Assert-Result -Name "parallel leaked-pipe empty PID read returns null" -Condition ($null -eq $rawHolderPid) -FailureMessage "expected the forced empty PID file to reproduce the null read"
-        Write-Host ("Forced PID write window: file exists, length=0, raw read is null=" + ($null -eq $rawHolderPid))
-
-        # The runner has already killed the writer, so the file is final: it holds a PID, or
-        # it is empty because the kill landed between creating it and writing it. An empty
-        # file reads as null, so parse it null-safely instead of calling Trim on it.
-        $holderPid = 0
-        $holderPidText = Get-Content -LiteralPath $holderPidFile -Raw -ErrorAction SilentlyContinue
-        if ([int]::TryParse([string]$holderPidText, [ref]$holderPid) -and $holderPid -gt 0) {
-            $holderProc = Get-Process -Id $holderPid -ErrorAction SilentlyContinue
-            if ($null -ne $holderProc) { try { $holderProc.Kill() } catch {} }
-        }
-
-        Assert-Result -Name "parallel leaked-pipe timeout report" -Condition ($output -match "FAIL  parallel-orphan.tests.ps1 \(TIMEOUT after 2s\)") -FailureMessage ("expected timeout failure in output: " + $output)
-        Assert-Result -Name "parallel leaked-pipe exit code" -Condition ($exitCode -ne 0) -FailureMessage ("expected non-zero exit code, got " + $exitCode + ". Output: " + $output)
+        Test-LeakedPipeTimeout -Parallel
     }
 
     $results += Run-Test -Name "Parallel mode does not call a finished child a timeout when its pipes are held open" -Body {
@@ -1110,6 +1076,7 @@ exit 0
 
         $p = New-Object System.Diagnostics.Process
         $p.StartInfo = $psi
+        $runnerStart = [datetime]::Now
         [void]$p.Start()
         $outTask = $p.StandardOutput.ReadToEndAsync()
         [void]$p.StandardError.ReadToEndAsync()
@@ -1131,7 +1098,11 @@ exit 0
             $holderPid = ([string](Get-Content -LiteralPath $holderPidFile -Raw)).Trim()
             if ($holderPid -match '^\d+$') {
                 $holderProc = Get-Process -Id ([int]$holderPid) -ErrorAction SilentlyContinue
-                if ($null -ne $holderProc) { try { $holderProc.Kill() } catch {} }
+                if ($null -ne $holderProc) {
+                    try {
+                        if ($holderProc.StartTime -ge $runnerStart) { $holderProc.Kill() }
+                    } catch {}
+                }
             }
         }
 
