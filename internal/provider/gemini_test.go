@@ -59,13 +59,15 @@ func setupGeminiMock(t *testing.T, status int, resp any) (*httptest.Server, *gen
 		_ = json.NewEncoder(w).Encode(resp)
 	}))
 	ctx := context.Background()
-	client, err := genai.NewClient(ctx, &genai.ClientConfig{
+	config := &genai.ClientConfig{
 		APIKey:     "fake-key",
 		HTTPClient: testServerClient(t, ts),
 		HTTPOptions: genai.HTTPOptions{
 			BaseURL: ts.URL,
 		},
-	})
+	}
+	assertTestTransport(t, config.HTTPClient)
+	client, err := genai.NewClient(ctx, config)
 	if err != nil {
 		ts.Close()
 		t.Fatalf("failed to create client: %v", err)

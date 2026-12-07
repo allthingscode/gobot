@@ -105,6 +105,7 @@ func TestOpenAIProvider_Chat_Success(t *testing.T) {
 
 	p := NewOpenAIProvider("test-key", ts.URL)
 	p.client = testServerClient(t, ts)
+	assertTestTransport(t, p.client)
 	str := "openai request"
 	req := ChatRequest{
 		Model:             "gpt-6.1-sol",
@@ -150,6 +151,7 @@ func TestOpenAIProvider_Chat_Error(t *testing.T) {
 
 	p := NewOpenAIProvider("test-key", ts.URL)
 	p.client = testServerClient(t, ts)
+	assertTestTransport(t, p.client)
 	req := ChatRequest{
 		Model: "gpt-6.1-sol",
 	}
@@ -207,13 +209,13 @@ func runGuarded(t *testing.T, fn func() error) error {
 // runStallMatrix exercises header and body stalls against the operational
 // timeout, an earlier parent deadline and explicit parent cancellation.
 // newCall builds a request func against the server using the given operational timeout.
-func runStallMatrix(t *testing.T, newCall func(server *httptest.Server, timeout time.Duration) func(context.Context) error) {
+func runStallMatrix(t *testing.T, newCall func(t *testing.T, server *httptest.Server, timeout time.Duration) func(context.Context) error) {
 	t.Helper()
 	for _, mode := range []string{"header", "body"} {
 		t.Run(mode+" stall hits operational timeout", func(t *testing.T) {
 			t.Parallel()
 			ts, _ := newStallServer(t, mode)
-			call := newCall(ts, 50*time.Millisecond)
+			call := newCall(t, ts, 50*time.Millisecond)
 			err := runGuarded(t, func() error { return call(context.Background()) })
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("got %v, want context.DeadlineExceeded", err)
@@ -222,7 +224,7 @@ func runStallMatrix(t *testing.T, newCall func(server *httptest.Server, timeout 
 		t.Run(mode+" stall honors earlier parent deadline", func(t *testing.T) {
 			t.Parallel()
 			ts, _ := newStallServer(t, mode)
-			call := newCall(ts, time.Hour)
+			call := newCall(t, ts, time.Hour)
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 			defer cancel()
 			err := runGuarded(t, func() error { return call(ctx) })
@@ -233,7 +235,7 @@ func runStallMatrix(t *testing.T, newCall func(server *httptest.Server, timeout 
 		t.Run(mode+" stall honors parent cancellation", func(t *testing.T) {
 			t.Parallel()
 			ts, arrived := newStallServer(t, mode)
-			call := newCall(ts, time.Hour)
+			call := newCall(t, ts, time.Hour)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			go func() {
@@ -268,9 +270,11 @@ func TestOpenAIProvider_Chat_RequestBounds(t *testing.T) {
 	for name, ctor := range ctors {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			runStallMatrix(t, func(server *httptest.Server, d time.Duration) func(context.Context) error {
+			runStallMatrix(t, func(t *testing.T, server *httptest.Server, d time.Duration) func(context.Context) error {
+				t.Helper()
 				p := ctor(server.URL)
 				p.client = testServerClient(t, server)
+				assertTestTransport(t, p.client)
 				p.requestTimeout = d
 				return func(ctx context.Context) error {
 					_, err := p.Chat(ctx, chatRequestForTimeout())

@@ -64,6 +64,7 @@ func TestOpenRouterProvider_Chat_PrefixStripping(t *testing.T) {
 
 	p := NewOpenRouterProvider("test-key", ts.URL)
 	p.client = testServerClient(t, ts)
+	assertTestTransport(t, p.client)
 	req := ChatRequest{
 		Model: "openrouter/mistralai/mistral-7b-instruct",
 		Messages: []agentctx.StrategicMessage{

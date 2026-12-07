@@ -181,6 +181,7 @@ func TestOpenAIProvider_SendRequestHeaders(t *testing.T) {
 
 	p := NewOpenRouterProvider("secret", server.URL)
 	p.client = testServerClient(t, server)
+	assertTestTransport(t, p.client)
 	resp, err := p.sendRequest(context.Background(), server.URL, []byte(`{}`))
 	if err != nil {
 		t.Fatalf("sendRequest: %v", err)

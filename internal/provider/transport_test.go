@@ -63,6 +63,7 @@ func TestProviderRequestSurvivesOtherServerClose(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	p := NewOpenAIProvider("key", server.URL)
 	p.client = testServerClient(t, server)
+	assertTestTransport(t, p.client)
 	done := make(chan error, 1)
 	go func() {
 		resp, err := p.sendRequest(context.Background(), server.URL, []byte(`{}`))
