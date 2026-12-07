@@ -89,6 +89,8 @@ func TestAnthropicProvider_Chat_Success(t *testing.T) {
 	defer ts.Close()
 
 	p := NewAnthropicProvider("test-key", ts.URL)
+	p.client = testServerClient(t, ts)
+	assertTestTransport(t, p.client)
 	str := "hello"
 	req := ChatRequest{
 		Model:             "claude-sonnet-5-5",
@@ -133,6 +135,8 @@ func TestAnthropicProvider_Chat_Error(t *testing.T) {
 	defer ts.Close()
 
 	p := NewAnthropicProvider("test-key", ts.URL)
+	p.client = testServerClient(t, ts)
+	assertTestTransport(t, p.client)
 	req := ChatRequest{
 		Model: "claude-sonnet-5-5",
 	}
@@ -169,8 +173,11 @@ func TestAnthropicProvider_MergeMessages(t *testing.T) {
 
 func TestAnthropicProvider_Chat_RequestBounds(t *testing.T) {
 	t.Parallel()
-	runStallMatrix(t, func(url string, d time.Duration) func(context.Context) error {
-		p := NewAnthropicProvider("k", url)
+	runStallMatrix(t, func(t *testing.T, server *httptest.Server, d time.Duration) func(context.Context) error {
+		t.Helper()
+		p := NewAnthropicProvider("k", server.URL)
+		p.client = testServerClient(t, server)
+		assertTestTransport(t, p.client)
 		p.requestTimeout = d
 		return func(ctx context.Context) error {
 			_, err := p.Chat(ctx, chatRequestForTimeout())
