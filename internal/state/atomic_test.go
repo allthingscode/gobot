@@ -2,10 +2,88 @@
 package state
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+type observedTempFile struct {
+	*os.File
+	syncErr   error
+	syncCalls int
+	closed    bool
+}
+
+func (f *observedTempFile) Sync() error {
+	f.syncCalls++
+	if f.syncErr != nil {
+		return f.syncErr
+	}
+	return f.File.Sync()
+}
+
+func (f *observedTempFile) Close() error {
+	f.closed = true
+	return f.File.Close()
+}
+
+type syncCase struct {
+	name        string
+	syncErr     error
+	wantContent string
+}
+
+// File sync alone does not prove power-loss durability or directory-entry durability on every platform.
+func TestWriteFileAtomic_Sync(t *testing.T) {
+	t.Parallel()
+	sentinel := errors.New("sync failure")
+	for _, tc := range []syncCase{
+		{name: "success", wantContent: "new"},
+		{name: "sync failure", syncErr: sentinel, wantContent: "old"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			checkAtomicSync(t, tc)
+		})
+	}
+}
+
+func checkAtomicSync(t *testing.T, tc syncCase) {
+	t.Helper()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var temp *observedTempFile
+	create := func(dir, pattern string) (atomicTempFile, error) {
+		file, err := os.CreateTemp(dir, pattern)
+		if err != nil {
+			return nil, err
+		}
+		temp = &observedTempFile{File: file, syncErr: tc.syncErr}
+		return temp, nil
+	}
+	err := writeFileAtomic(target, []byte("new"), 0o600, create)
+	if tc.syncErr == nil && err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	if tc.syncErr != nil && (!errors.Is(err, tc.syncErr) || !strings.Contains(err.Error(), "syncing temp file")) {
+		t.Fatalf("expected wrapped sync failure, got %v", err)
+	}
+	if temp == nil || temp.syncCalls != 1 || !temp.closed {
+		t.Fatalf("expected one sync and closed temp file, got %+v", temp)
+	}
+	if _, err := os.Stat(temp.Name()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("temp file was not removed: %v", err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != tc.wantContent {
+		t.Errorf("target = %q, %v; want %q", got, err, tc.wantContent)
+	}
+}
 
 func TestWriteFileAtomic_Success(t *testing.T) {
 	t.Parallel()

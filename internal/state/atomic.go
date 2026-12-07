@@ -7,9 +7,23 @@ import (
 	"path/filepath"
 )
 
+type atomicTempFile interface {
+	Name() string
+	Write([]byte) (int, error)
+	Chmod(os.FileMode) error
+	Sync() error
+	Close() error
+}
+
 // WriteFileAtomic writes data to a temporary file and renames it atomically to the target path.
 // This ensures that the file is either fully written or not present at all.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return writeFileAtomic(path, data, perm, func(dir, pattern string) (atomicTempFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode, createTemp func(string, string) (atomicTempFile, error)) error {
 	// Ensure the parent directory exists.
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -17,7 +31,7 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 
 	// Create a temporary file in the same directory for atomic rename.
-	tempFile, err := os.CreateTemp(dir, ".tmp_")
+	tempFile, err := createTemp(dir, ".tmp_")
 	if err != nil {
 		return fmt.Errorf("creating temp file: %w", err)
 	}
