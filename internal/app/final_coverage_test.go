@@ -1,16 +1,59 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/allthingscode/gobot/internal/config"
 )
+
+type heartbeatLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *heartbeatLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *heartbeatLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestStartHeartbeatExported(t *testing.T) {
+	var logs heartbeatLogBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	cfg := &config.Config{}
+	cfg.Heartbeat.Enabled = true
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	StartHeartbeat(ctx, cfg, "token", nil, &wg)
+	if !strings.Contains(logs.String(), "gobot: heartbeat runner started") {
+		t.Error("heartbeat startup was not logged")
+	}
+	cancel()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("heartbeat did not stop after cancellation")
+	}
+}
 
 const testToken = "test"
 const coverageLoopback = "127.0.0.1"

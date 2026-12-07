@@ -134,18 +134,52 @@ func TestServer_Events(t *testing.T) {
 	}
 }
 
+type authCase struct {
+	name, query, header, cookie string
+	want                        int
+}
+
 func TestServer_Auth_RejectsWithoutToken(t *testing.T) {
 	t.Parallel()
-	h := NewHub(10)
-	defer h.Close()
-	s := NewServer(h, "127.0.0.1:0", "secret")
+	for _, tc := range []authCase{
+		{"missing", "", "", "", http.StatusUnauthorized},
+		{"invalid", "?token=bad", "", "", http.StatusUnauthorized},
+		{"header", "", "Bearer secret", "", http.StatusNoContent},
+		{"query", "?token=secret", "", "", http.StatusNoContent},
+		{"cookie", "", "", "secret", http.StatusNoContent},
+		{"header precedes query", "?token=secret", "Bearer bad", "", http.StatusUnauthorized},
+		{"cookie fallback", "?token=bad", "Bearer bad", "secret", http.StatusNoContent},
+		{"valid header precedes cookie", "", "Bearer secret", "bad", http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertAuthCase(t, tc)
+		})
+	}
+}
 
-	req := httptest.NewRequest("GET", "/events", http.NoBody) //nolint:noctx // test request
+func assertAuthCase(t *testing.T, tc authCase) {
+	t.Helper()
+	calls := 0
+	handler := authMiddleware("secret", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls++; w.WriteHeader(http.StatusNoContent) }))
+	req := httptest.NewRequest("GET", "/events"+tc.query, http.NoBody) //nolint:noctx // test request
+	if tc.header != "" {
+		req.Header.Set("Authorization", tc.header)
+	}
+	if tc.cookie != "" {
+		req.AddCookie(&http.Cookie{Name: "gobot_token", Value: tc.cookie})
+	}
 	w := httptest.NewRecorder()
-	s.handler().ServeHTTP(w, req)
-
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("expected 401 without token, got %d", w.Code)
+	handler.ServeHTTP(w, req)
+	if w.Code != tc.want {
+		t.Errorf("status = %d, want %d", w.Code, tc.want)
+	}
+	wantCalls := 0
+	if tc.want == http.StatusNoContent {
+		wantCalls = 1
+	}
+	if calls != wantCalls {
+		t.Errorf("sentinel calls = %d, want %d", calls, wantCalls)
 	}
 }
 

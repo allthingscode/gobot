@@ -130,7 +130,9 @@ func TestStartCron_Disabled(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Cron.Enabled = false
 	var wg sync.WaitGroup
-	StartCron(context.Background(), cfg, nil, nil, nil, nil, &wg)
+	if mgr := StartCron(context.Background(), cfg, nil, nil, nil, nil, &wg); mgr != nil {
+		t.Error("disabled cron returned a manager")
+	}
 	wg.Wait()
 }
 
