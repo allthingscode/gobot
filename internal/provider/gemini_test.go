@@ -60,7 +60,8 @@ func setupGeminiMock(t *testing.T, status int, resp any) (*httptest.Server, *gen
 	}))
 	ctx := context.Background()
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
-		APIKey: "fake-key",
+		APIKey:     "fake-key",
+		HTTPClient: testServerClient(t, ts),
 		HTTPOptions: genai.HTTPOptions{
 			BaseURL: ts.URL,
 		},
