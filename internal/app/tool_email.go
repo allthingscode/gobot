@@ -25,9 +25,22 @@ type SendEmailTool struct {
 	registry    *ToolRegistry // C-184: idempotency
 	tracer      *observability.DispatchTracer
 	tmgr        *reporter.TemplateManager
+	sendFactory func(context.Context, string) (emailSender, error)
 }
 
 const sendEmailToolName = "send_email"
+
+type emailSender interface {
+	Send(context.Context, string, google.EmailContent) error
+}
+
+func newEmailSender(ctx context.Context, secretsRoot string) (emailSender, error) {
+	svc, err := google.NewService(ctx, secretsRoot)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // preserve Execute-level auth error text
+	}
+	return svc, nil
+}
 
 type gmailService interface {
 	SearchMessages(ctx context.Context, query string, maxResults int) ([]google.MessageSummary, error)
@@ -54,6 +67,7 @@ func newSendEmailTool(secretsRoot, storageRoot, userEmail string, registry *Tool
 		registry:    registry,
 		tracer:      tracer,
 		tmgr:        tmgr,
+		sendFactory: newEmailSender,
 	}
 }
 
@@ -115,7 +129,7 @@ func (s *SendEmailTool) Execute(ctx context.Context, sessionKey, userID string, 
 		return result, nil
 	}
 
-	svc, err := google.NewService(ctx, s.secretsRoot)
+	svc, err := s.sendFactory(ctx, s.secretsRoot)
 	if err != nil {
 		return "", fmt.Errorf("send_email: auth: %w", err)
 	}
