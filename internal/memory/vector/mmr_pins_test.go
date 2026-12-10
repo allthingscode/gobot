@@ -34,6 +34,7 @@ func TestApplyMMRPins(t *testing.T) {
 		{"ties_first_wins", []chromem.Result{{ID: "first"}, {ID: "second"}}, 1, 2, []string{"first", "second"}},
 		{"zero_vectors", []chromem.Result{{ID: "a", Embedding: []float32{0, 0}}, {ID: "b", Embedding: []float32{0, 0}}}, 0, 2, []string{"a", "b"}},
 		{"nan_normalized", []chromem.Result{{ID: "negative", Similarity: -0.5}, {ID: "nan", Similarity: nan}}, 1, 2, []string{"nan", "negative"}},
+		{"negative_cosine_floors_at_zero", []chromem.Result{{ID: "a", Similarity: 0.9, Embedding: []float32{1, 0}}, {ID: "b", Similarity: 0.5, Embedding: []float32{-1, 0}}, {ID: "c", Similarity: 0.6, Embedding: []float32{0, 1}}}, 0.5, 3, []string{"a", "c", "b"}},
 		{"negative_infinity_fallback", []chromem.Result{{ID: "first", Similarity: negativeInfinity}, {ID: "second", Similarity: negativeInfinity}}, 1, 2, []string{"first", "second"}},
 	}
 	for _, tc := range tests {

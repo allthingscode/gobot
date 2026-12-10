@@ -86,8 +86,6 @@ func (s winSyscalls) threadDefaults() winSyscalls {
 // Run starts name with args inside a Windows Job Object with the configured limits.
 // The child process runs with SandboxRoot as its working directory.
 // CREATE_SUSPENDED ensures the process is assigned to the Job Object before it executes.
-//
-//nolint:cyclop // security-critical function handles multiple error conditions
 func (e *winExecutor) Run(ctx context.Context, name string, args []string) (string, error) {
 	if e.cfg.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -95,12 +93,9 @@ func (e *winExecutor) Run(ctx context.Context, name string, args []string) (stri
 		defer cancel()
 	}
 
-	sandboxDir := e.cfg.SandboxRoot
-	if sandboxDir == "" {
-		sandboxDir = os.TempDir()
-	}
-	if err := os.MkdirAll(sandboxDir, 0o755); err != nil {
-		return "", fmt.Errorf("sandbox: mkdir %s: %w", sandboxDir, err)
+	sandboxDir, err := sandboxDirectory(e.cfg.SandboxRoot)
+	if err != nil {
+		return "", err
 	}
 
 	sys := e.sys.defaults()
@@ -139,13 +134,7 @@ func (e *winExecutor) Run(ctx context.Context, name string, args []string) (stri
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
-		select {
-		case <-ctx.Done():
-			// Context cancelled or timed out — kill the whole job tree immediately.
-			_ = sys.terminateJobObject(job, 1)
-		case <-done:
-			// Run finished naturally.
-		}
+		monitorJob(ctx, done, sys, job)
 	}()
 
 	// Open a handle to the child process by PID and assign it to the Job Object.
@@ -161,15 +150,9 @@ func (e *winExecutor) Run(ctx context.Context, name string, args []string) (stri
 	}
 	defer func() { _ = sys.closeHandle(ph) }()
 
-	if err := sys.assignProcessToJobObject(job, ph); err != nil {
+	if err := sys.assignAndResume(job, ph, uint32(pid)); err != nil { //nolint:gosec // G115: PID is validated above
 		_ = cmd.Process.Kill()
-		return "", fmt.Errorf("sandbox: AssignProcessToJobObject: %w", err)
-	}
-
-	// Find the main thread of the child process and resume it.
-	if err := sys.resumeMainThread(uint32(pid)); err != nil { //nolint:gosec // G115: PID is validated above
-		_ = cmd.Process.Kill()
-		return "", fmt.Errorf("sandbox: resumeMainThread: %w", err)
+		return "", err
 	}
 
 	if err := cmd.Wait(); err != nil {
@@ -177,6 +160,34 @@ func (e *winExecutor) Run(ctx context.Context, name string, args []string) (stri
 		return outBuf.String(), fmt.Errorf("sandbox: wait: %w", err)
 	}
 	return outBuf.String(), nil
+}
+
+func monitorJob(ctx context.Context, done <-chan struct{}, sys winSyscalls, job windows.Handle) {
+	select {
+	case <-ctx.Done():
+		_ = sys.terminateJobObject(job, 1)
+	case <-done:
+	}
+}
+
+func sandboxDirectory(dir string) (string, error) {
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("sandbox: mkdir %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+func (sys winSyscalls) assignAndResume(job, process windows.Handle, pid uint32) error {
+	if err := sys.assignProcessToJobObject(job, process); err != nil {
+		return fmt.Errorf("sandbox: AssignProcessToJobObject: %w", err)
+	}
+	if err := sys.resumeMainThread(pid); err != nil {
+		return fmt.Errorf("sandbox: resumeMainThread: %w", err)
+	}
+	return nil
 }
 
 // applyJobLimits sets resource limits on job using JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
