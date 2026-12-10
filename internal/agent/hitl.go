@@ -36,9 +36,16 @@ type HITLManager struct {
 	highRiskTools   map[string]bool
 	channelEnabled  bool
 	sideEffecting   func(string) bool
-	pending         map[string]chan bool
+	pending         map[string]*hitlRequest
 	mu              sync.Mutex
 	approvalTimeout time.Duration
+}
+
+type hitlRequest struct {
+	chatID  int64
+	live    bool
+	decided bool
+	ch      chan bool
 }
 
 // NewHITLManager creates a HITLManager for the given API and set of high-risk tools.
@@ -51,7 +58,7 @@ func NewHITLManager(api bot.API, store HITLStore, tools []string) *HITLManager {
 		api:             api,
 		store:           store,
 		highRiskTools:   hrt,
-		pending:         make(map[string]chan bool),
+		pending:         make(map[string]*hitlRequest),
 		approvalTimeout: 10 * time.Minute,
 	}
 }
@@ -107,7 +114,7 @@ func (m *HITLManager) RequestApproval(ctx context.Context, sessionKey, toolName 
 	}
 	reqID := m.createRequestID(sessionKey, toolName, args)
 
-	ch, err := m.registerWaiter(reqID)
+	ch, err := m.registerWaiter(reqID, chatID)
 	if err != nil {
 		return false, err
 	}
@@ -116,6 +123,7 @@ func (m *HITLManager) RequestApproval(ctx context.Context, sessionKey, toolName 
 	if err != nil {
 		return false, err
 	}
+	m.markLiveIfPending(reqID, status)
 	switch status {
 	case hitlApproved, hitlRejected:
 		return status == hitlApproved, nil
@@ -142,6 +150,15 @@ func (m *HITLManager) RequestApproval(ctx context.Context, sessionKey, toolName 
 
 	m.persistLifecycle(ctx, reqID, sessionKey, toolName, args, hitlPending)
 	return m.waitForApproval(ctx, reqID, ch)
+}
+
+func (m *HITLManager) markLiveIfPending(reqID, status string) {
+	if status == hitlApproved || status == hitlRejected {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pending[reqID].live = true
 }
 
 // renderHITLApproval protects dynamic JSON from the adapter's fixed code fences.
@@ -224,6 +241,11 @@ func (m *HITLManager) persistedStatus(ctx context.Context, reqID string) (string
 }
 
 func (m *HITLManager) persistLifecycle(ctx context.Context, reqID, sessionKey, toolName string, args map[string]any, status string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if request := m.pending[reqID]; request == nil || request.decided {
+		return
+	}
 	if m.store != nil {
 		if err := m.store.SaveHITLApproval(ctx, reqID, sessionKey, toolName, args, status); err != nil {
 			slog.Warn("HITL: failed to persist delivery status", "reqID", reqID, "status", status, "err", err)
@@ -231,21 +253,21 @@ func (m *HITLManager) persistLifecycle(ctx context.Context, reqID, sessionKey, t
 	}
 }
 
-func (m *HITLManager) registerWaiter(reqID string) (chan bool, error) {
+func (m *HITLManager) registerWaiter(reqID string, chatID int64) (chan bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.pending[reqID]; exists {
 		return nil, fmt.Errorf("HITL: request %s already pending", reqID)
 	}
 	ch := make(chan bool, 1)
-	m.pending[reqID] = ch
+	m.pending[reqID] = &hitlRequest{chatID: chatID, ch: ch}
 	return ch, nil
 }
 
 func (m *HITLManager) releaseWaiter(reqID string, ch chan bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.pending[reqID] == ch {
+	if request := m.pending[reqID]; request != nil && request.ch == ch {
 		delete(m.pending, reqID)
 	}
 }
@@ -303,7 +325,7 @@ func (m *HITLManager) HandleCallback(ctx context.Context, cb bot.InboundCallback
 	}
 
 	parts := strings.Split(cb.Data, ":")
-	if len(parts) < 3 {
+	if len(parts) != 3 || (parts[1] != "approve" && parts[1] != "reject") {
 		return nil
 	}
 
@@ -316,33 +338,14 @@ func (m *HITLManager) HandleCallback(ctx context.Context, cb bot.InboundCallback
 		status = hitlRejected
 	}
 
-	// Persist the decision
-	if m.store != nil {
-		if err := m.store.SaveHITLApproval(ctx, reqID, "", "", nil, status); err != nil {
-			slog.Warn("HITL: failed to persist decision", "reqID", reqID, "status", status, "err", err)
+	if !m.acceptDecision(ctx, reqID, cb.ChatID, status, approved) {
+		if m.api != nil {
+			_ = m.api.Send(ctx, bot.OutboundMessage{ChatID: cb.ChatID, Text: "Request is unavailable or already decided."})
 		}
-	}
-
-	m.mu.Lock()
-	ch, ok := m.pending[reqID]
-	m.mu.Unlock()
-
-	if !ok {
-		// Possibly expired, already handled, or bot restarted
-		slog.Info("HITL: callback received for non-pending request (persisted)", "reqID", reqID, "action", action)
-		msgStatus := "Approved"
-		if !approved {
-			msgStatus = "Rejected"
-		}
-		_ = m.api.Send(ctx, bot.OutboundMessage{
-			ChatID: cb.ChatID,
-			Text:   fmt.Sprintf("Request %s (persisted).", msgStatus),
-		})
 		return nil
 	}
 
 	slog.Info("HITL: callback received", "reqID", reqID, "action", action, "chatID", cb.ChatID)
-	notifyHITLWaiter(ch, approved)
 
 	displayStatus := "Approved"
 	if !approved {
@@ -355,6 +358,25 @@ func (m *HITLManager) HandleCallback(ctx context.Context, cb bot.InboundCallback
 	})
 
 	return nil
+}
+
+// acceptDecision validates and commits under a single lock.
+func (m *HITLManager) acceptDecision(ctx context.Context, reqID string, chatID int64, status string, approved bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	request, ok := m.pending[reqID]
+	if !ok || !request.live || request.chatID != chatID || request.decided {
+		return false
+	}
+	request.decided = true
+	if m.store != nil {
+		if err := m.store.SaveHITLApproval(ctx, reqID, "", "", nil, status); err != nil {
+			slog.Warn("HITL: failed to persist decision", "reqID", reqID, "status", status, "err", err)
+		}
+	}
+
+	notifyHITLWaiter(request.ch, approved)
+	return true
 }
 
 // notifyHITLWaiter never blocks a duplicate callback or closes a racing channel.

@@ -199,7 +199,9 @@ func TestHITLReconcileAndCleanup(t *testing.T) {
 					}
 					return hitlApproved, nil
 				case "pending-callback":
-					callbackDecision(t, m, "hitl:approve:"+m.createRequestID("telegram:123", "risk", nil))
+					if reads == 2 {
+						callbackDecision(t, m, "hitl:approve:"+m.createRequestID("telegram:123", "risk", nil))
+					}
 					return hitlPending, nil
 				case readErrorMode:
 					return "", failure
@@ -252,7 +254,7 @@ func TestHITLReconcileAndCleanup(t *testing.T) {
 				}
 			}
 			assertNoWaiter(t, m)
-			ch, err := m.registerWaiter(m.createRequestID(session, "risk", nil))
+			ch, err := m.registerWaiter(m.createRequestID(session, "risk", nil), 123)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -302,7 +304,7 @@ func TestHITLConcurrentOwnership(t *testing.T) {
 	}
 	assertNoWaiter(t, m)
 	reqID := m.createRequestID("telegram:123", "risk", nil)
-	ch, err := m.registerWaiter(reqID)
+	ch, err := m.registerWaiter(reqID, 123)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,9 +355,12 @@ func TestHITLDecisionDuringPendingWrite(t *testing.T) {
 			api := &lifecycleAPI{send: func(context.Context, [][]bot.Button) error { return nil }}
 			m := NewHITLManager(api, store, []string{"risk"})
 			reqID := m.createRequestID("telegram:123", "risk", nil)
+			callbackDone := make(chan error, 1)
 			store.write = func(status string) error {
 				if status == hitlPending {
-					callbackDecision(t, m, "hitl:"+tc.action+":"+reqID)
+					go func() {
+						callbackDone <- m.HandleCallback(context.Background(), bot.InboundCallback{ChatID: 123, Data: "hitl:" + tc.action + ":" + reqID})
+					}()
 				}
 				// Both delivery completion and decision writes can fail.
 				if status != hitlSending {
@@ -366,6 +371,9 @@ func TestHITLDecisionDuringPendingWrite(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			_, err := m.PreToolHook(ctx, "telegram:123", "risk", nil)
+			if callbackErr := <-callbackDone; callbackErr != nil {
+				t.Fatal(callbackErr)
+			}
 			if !errors.Is(err, tc.wantError) {
 				t.Fatalf("got %v, want %v", err, tc.wantError)
 			}
