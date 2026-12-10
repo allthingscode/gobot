@@ -15,8 +15,13 @@ type PageConstraintSignal struct {
 	ObservedAt         time.Time `json:"observed_at"`
 }
 
+// PageConstraintStore owns page-constraint migration state.
+type PageConstraintStore struct {
+	migrator SessionPathMigrator
+}
+
 // SavePageConstraintSignal persists the latest page-constraint classification for a session.
-func SavePageConstraintSignal(storageRoot, sessionKey, classification, lastSignal string) error {
+func (s *PageConstraintStore) SavePageConstraintSignal(storageRoot, sessionKey, classification, lastSignal string) error {
 	if strings.TrimSpace(storageRoot) == "" {
 		return fmt.Errorf("save page constraint: storage root is required")
 	}
@@ -31,8 +36,14 @@ func SavePageConstraintSignal(storageRoot, sessionKey, classification, lastSigna
 		ObservedAt:         time.Now().UTC(),
 	}
 
-	safeSessionKey := strings.NewReplacer("/", "_", "\\", "_", ":", "_", " ", "_").Replace(sessionKey)
-	path := filepath.Join(storageRoot, "state", "page_constraints", safeSessionKey+".json")
+	dir := filepath.Join(storageRoot, "state", "page_constraints")
+	// Legacy slash and backslash collisions cannot be disambiguated.
+	legacy := strings.NewReplacer("/", "_", "\\", "_", ":", "_", " ", "_").Replace(sessionKey) + ".json"
+	current := SessionPathComponent(sessionKey) + ".json"
+	if err := s.migrator.Migrate(dir, legacy, current); err != nil {
+		return fmt.Errorf("migrate page constraint: %w", err)
+	}
+	path := filepath.Join(dir, current)
 	if err := WriteFileJSON(path, payload, 0o600); err != nil {
 		return fmt.Errorf("save page constraint: %w", err)
 	}

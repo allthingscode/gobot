@@ -29,11 +29,12 @@ const (
 
 // WebExtractTool orchestrates browser navigation and LLM-guided data extraction.
 type WebExtractTool struct {
-	cfg           *config.Config
-	prov          provider.Provider
-	model         string
-	executor      browser.Executor // for testing
-	clientFactory func(config.BrowserConfig) (*browser.Client, error)
+	pageConstraints state.PageConstraintStore
+	cfg             *config.Config
+	prov            provider.Provider
+	model           string
+	executor        browser.Executor // for testing
+	clientFactory   func(config.BrowserConfig) (*browser.Client, error)
 }
 
 func newWebExtractTool(cfg *config.Config, prov provider.Provider, model string) *WebExtractTool {
@@ -323,7 +324,7 @@ func (t *WebExtractTool) formatResponse(title string, items []string, summary st
 }
 
 func (t *WebExtractTool) persistConstraintSignal(sessionKey, classification, signal string) {
-	if err := state.SavePageConstraintSignal(t.cfg.StorageRoot(), sessionKey, classification, signal); err != nil {
+	if err := t.pageConstraints.SavePageConstraintSignal(t.cfg.StorageRoot(), sessionKey, classification, signal); err != nil {
 		slog.Warn("web_extract: failed to persist page constraint signal", "session", sessionKey, "classification", classification, "err", err)
 	}
 }

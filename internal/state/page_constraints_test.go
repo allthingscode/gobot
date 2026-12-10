@@ -11,12 +11,12 @@ func TestSavePageConstraintSignal(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	err := state.SavePageConstraintSignal(root, "telegram:123", "auth_required", "login_form")
+	err := (&state.PageConstraintStore{}).SavePageConstraintSignal(root, "telegram:123", "auth_required", "login_form")
 	if err != nil {
 		t.Fatalf("SavePageConstraintSignal failed: %v", err)
 	}
 
-	path := filepath.Join(root, "state", "page_constraints", "telegram_123.json")
+	path := filepath.Join(root, "state", "page_constraints", "telegram_3a123.json")
 	var got state.PageConstraintSignal
 	if err := state.ReadFileJSON(path, &got); err != nil {
 		t.Fatalf("ReadFileJSON failed: %v", err)

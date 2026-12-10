@@ -12,19 +12,19 @@ import (
 func TestSavePageConstraintSignalValidationAndSanitizing(t *testing.T) {
 	t.Parallel()
 
-	if err := SavePageConstraintSignal("", "session", "auth", "login"); err == nil || !strings.Contains(err.Error(), "storage root is required") {
+	if err := (&PageConstraintStore{}).SavePageConstraintSignal("", "session", "auth", "login"); err == nil || !strings.Contains(err.Error(), "storage root is required") {
 		t.Fatalf("expected storage root validation error, got %v", err)
 	}
-	if err := SavePageConstraintSignal(t.TempDir(), "", "auth", "login"); err == nil || !strings.Contains(err.Error(), "session key is required") {
+	if err := (&PageConstraintStore{}).SavePageConstraintSignal(t.TempDir(), "", "auth", "login"); err == nil || !strings.Contains(err.Error(), "session key is required") {
 		t.Fatalf("expected session key validation error, got %v", err)
 	}
 
 	root := t.TempDir()
-	if err := SavePageConstraintSignal(root, "cron:email/user one", " auth_required ", " login form "); err != nil {
+	if err := (&PageConstraintStore{}).SavePageConstraintSignal(root, "cron:email/user one", " auth_required ", " login form "); err != nil {
 		t.Fatalf("SavePageConstraintSignal: %v", err)
 	}
 	var signal PageConstraintSignal
-	path := filepath.Join(root, "state", "page_constraints", "cron_email_user_one.json")
+	path := filepath.Join(root, "state", "page_constraints", "cron_3aemail_2fuser_20one.json")
 	if err := ReadFileJSON(path, &signal); err != nil {
 		t.Fatalf("ReadFileJSON: %v", err)
 	}

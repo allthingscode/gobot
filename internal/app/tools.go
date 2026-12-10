@@ -303,6 +303,7 @@ type Tool interface {
 type ToolRegistry struct {
 	mu         sync.Mutex
 	storageDir string
+	migrator   state.SessionPathMigrator
 }
 
 // NewToolRegistry creates a new ToolRegistry rooted in storageDir.
@@ -315,8 +316,7 @@ type toolRegistryData struct {
 }
 
 func (r *ToolRegistry) getPath(sessionKey string) string {
-	// Sanitize sessionKey for Windows (replace colons which are common in telegram:IDs)
-	safeKey := strings.ReplaceAll(sessionKey, ":", "_")
+	safeKey := state.SessionPathComponent(sessionKey)
 	return filepath.Join(r.storageDir, safeKey, "tool_registry.json")
 }
 
@@ -338,7 +338,10 @@ func (r *ToolRegistry) Store(sessionKey, executionID, result string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	data, err := r.load(sessionKey)
+	if err := r.migrate(sessionKey); err != nil {
+		return err
+	}
+	data, err := r.read(sessionKey)
 	if err != nil {
 		data = &toolRegistryData{Executions: make(map[string]string)}
 	}
@@ -347,6 +350,21 @@ func (r *ToolRegistry) Store(sessionKey, executionID, result string) error {
 }
 
 func (r *ToolRegistry) load(sessionKey string) (*toolRegistryData, error) {
+	if err := r.migrate(sessionKey); err != nil {
+		return nil, err
+	}
+	return r.read(sessionKey)
+}
+
+func (r *ToolRegistry) migrate(sessionKey string) error {
+	legacy := strings.ReplaceAll(sessionKey, ":", "_")
+	if err := r.migrator.Migrate(r.storageDir, legacy, state.SessionPathComponent(sessionKey)); err != nil {
+		return fmt.Errorf("migrate registry: %w", err)
+	}
+	return nil
+}
+
+func (r *ToolRegistry) read(sessionKey string) (*toolRegistryData, error) {
 	path := r.getPath(sessionKey)
 	b, err := os.ReadFile(path)
 	if err != nil {

@@ -17,6 +17,9 @@ type FileLock struct {
 // AcquireLock attempts to acquire a lock for the given workflow ID.
 // Returns an error if the lock cannot be acquired within the timeout.
 func AcquireLock(lockDir string, id WorkflowID, timeout time.Duration) (*FileLock, error) {
+	if err := id.Validate(); err != nil {
+		return nil, fmt.Errorf("validate workflow ID: %w", err)
+	}
 	lockPath := filepath.Join(lockDir, string(id)+".lock")
 
 	// Ensure lock directory exists.

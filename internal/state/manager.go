@@ -3,6 +3,7 @@ package state
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -54,6 +55,9 @@ func (m *Manager) Init() error {
 
 // CreateWorkflow initializes a new workflow with state.
 func (m *Manager) CreateWorkflow(id WorkflowID, initialData json.RawMessage) (*WorkflowState, error) {
+	if err := id.Validate(); err != nil {
+		return nil, fmt.Errorf("create workflow: validate workflow ID: %w", err)
+	}
 	now := time.Now()
 	state := &WorkflowState{
 		ID:        id,
@@ -73,6 +77,9 @@ func (m *Manager) CreateWorkflow(id WorkflowID, initialData json.RawMessage) (*W
 
 // SaveCheckpoint persists workflow state atomically.
 func (m *Manager) SaveCheckpoint(state *WorkflowState) error {
+	if err := state.ID.Validate(); err != nil {
+		return fmt.Errorf("save checkpoint: validate workflow ID: %w", err)
+	}
 	// Acquire lock.
 	lock, err := AcquireLock(
 		filepath.Join(m.config.StateDir, "locks"),
@@ -103,6 +110,9 @@ func (m *Manager) SaveCheckpoint(state *WorkflowState) error {
 
 // LoadWorkflow restores workflow state from checkpoint.
 func (m *Manager) LoadWorkflow(id WorkflowID) (*WorkflowState, error) {
+	if err := id.Validate(); err != nil {
+		return nil, fmt.Errorf("load workflow: validate workflow ID: %w", err)
+	}
 	checkpointPath := m.checkpointPath(id)
 
 	var state WorkflowState
@@ -118,6 +128,9 @@ func (m *Manager) LoadWorkflow(id WorkflowID) (*WorkflowState, error) {
 
 // LoadWithRecovery loads workflow and replays any journal entries.
 func (m *Manager) LoadWithRecovery(id WorkflowID) (*WorkflowState, error) {
+	if err := id.Validate(); err != nil {
+		return nil, fmt.Errorf("load with recovery: validate workflow ID: %w", err)
+	}
 	// Load base checkpoint.
 	state, err := m.LoadWorkflow(id)
 	if err != nil {
@@ -142,6 +155,9 @@ func (m *Manager) LoadWithRecovery(id WorkflowID) (*WorkflowState, error) {
 
 // UpdateStatus changes workflow status with journaling.
 func (m *Manager) UpdateStatus(id WorkflowID, status WorkflowStatus) error {
+	if err := id.Validate(); err != nil {
+		return fmt.Errorf("update status: validate workflow ID: %w", err)
+	}
 	// Open journal. OpenJournal creates {journalDir}/{id}.journal.
 	journalDir := filepath.Join(m.config.StateDir, "workflows")
 	journal, err := OpenJournal(journalDir, id)
@@ -166,6 +182,9 @@ func (m *Manager) UpdateStatus(id WorkflowID, status WorkflowStatus) error {
 
 // Archive moves completed workflow to archive directory.
 func (m *Manager) Archive(id WorkflowID) error {
+	if err := id.Validate(); err != nil {
+		return fmt.Errorf("archive workflow: validate workflow ID: %w", err)
+	}
 	lock, err := AcquireLock(
 		filepath.Join(m.config.StateDir, "locks"),
 		id,
@@ -209,7 +228,12 @@ func (m *Manager) ListActive() ([]WorkflowID, error) {
 	var ids []WorkflowID
 	for _, entry := range entries {
 		if entry.IsDir() {
-			ids = append(ids, WorkflowID(entry.Name()))
+			id := WorkflowID(entry.Name())
+			if err := id.Validate(); err != nil {
+				slog.Warn("skipping invalid workflow directory", "name", entry.Name(), "err", err)
+				continue
+			}
+			ids = append(ids, id)
 		}
 	}
 
