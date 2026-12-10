@@ -341,7 +341,7 @@ func TestHITLManager_Persistence(t *testing.T) {
 	assert.Eventually(t, func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		return len(m.pending) > 0
+		return m.pending[reqID3] != nil && m.pending[reqID3].live
 	}, 1*time.Second, 10*time.Millisecond)
 
 	if len(api.sentMessages) > 0 {
@@ -486,7 +486,7 @@ func TestHITLRequestApprovalFormatting(t *testing.T) {
 	if err != nil || !approved || !sent {
 		t.Fatalf("request: approved=%v sent=%v err=%v", approved, sent, err)
 	}
-	if !reflect.DeepEqual(store.statuses, []string{hitlSending, hitlApproved, hitlPending}) {
+	if !reflect.DeepEqual(store.statuses, []string{hitlSending, hitlApproved}) {
 		t.Fatalf("lifecycle changed: %v", store.statuses)
 	}
 }
