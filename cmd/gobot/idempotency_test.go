@@ -100,11 +100,11 @@ func TestIdempotencyCleanup(t *testing.T) {
 	_ = store.Store(ctx, "expired-key-2", "test-tool", "hash3", "result", "session")
 	_, _ = db.ExecContext(ctx, "UPDATE idempotency_keys SET created_at = ? WHERE key = 'expired-key-2'", past)
 
-	// Poll until cleanup fires (up to 5s to tolerate loaded CI runners under -race).
+	// Poll until cleanup fires (up to 10s to tolerate loaded CI runners under -race).
 	assert.Eventually(t, func() bool {
 		_ = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM idempotency_keys").Scan(&count)
 		return count == 1
-	}, 5*time.Second, 50*time.Millisecond)
+	}, 10*time.Second, 50*time.Millisecond)
 
 	if count != 1 {
 		t.Errorf("DB count after periodic loop = %d, want 1 (expired key should be gone)", count)

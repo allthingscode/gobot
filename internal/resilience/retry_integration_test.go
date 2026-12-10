@@ -247,7 +247,7 @@ func TestRetryIntegration_RecoveryAfterNetworkReturns(t *testing.T) {
 	// Wait for CB to enter half-open state
 	assert.Eventually(t, func() bool {
 		return cb.State() == "half-open"
-	}, 2*time.Second, 10*time.Millisecond)
+	}, 10*time.Second, 10*time.Millisecond)
 
 	// Restore network
 	fs.Update(func(f *testutil.FaultyServer) {

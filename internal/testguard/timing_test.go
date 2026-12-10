@@ -37,8 +37,14 @@ const unmarkedProblem = "unmarked"
 // Known limits (C-414): not flagged are Timer.Reset and Ticker.Reset,
 // context.WithTimeoutCause and WithDeadlineCause, conversion calls such as
 // time.Duration(50)*time.Millisecond, function-local consts, and consts from
-// other packages. Waits of 1s or more (including assert.Eventually) are out of
-// scope. A marker must sit on the line where the call starts; a local variable
+// other packages. Waits of 1s or more are out of scope, except testify
+// Eventually and EventuallyWithT, whose waitFor must be 10s or more; the
+// Eventuallyf and EventuallyWithTf variants and Never are not checked.
+// Testify methods are recognized on direct New calls and on
+// identifiers declared with a single New initializer; assignments after
+// declaration, parameters, fields, dot imports, and other aliases are not
+// resolved. Package and constructor names shadowed locally may be misidentified.
+// A marker must sit on the line where the call starts; a local variable
 // shadowing a package const resolves to the const.
 func checkTiming(root string) ([]finding, error) {
 	dir, err := os.OpenRoot(root)
@@ -149,7 +155,9 @@ func importName(file *sourceFile, name, path string) bool {
 		if imp.Name != nil {
 			alias = imp.Name.Name
 		}
-		return name == alias
+		if name == alias {
+			return true
+		}
 	}
 	return false
 }
@@ -222,6 +230,9 @@ func waitCall(call *ast.CallExpr, file *sourceFile) (string, ast.Expr) {
 	if !ok {
 		return "", nil
 	}
+	if name, expr := eventuallyCall(sel, call.Args, file); expr != nil {
+		return name, expr
+	}
 	id, ok := sel.X.(*ast.Ident)
 	if !ok {
 		return "", nil
@@ -239,6 +250,57 @@ func waitCall(call *ast.CallExpr, file *sourceFile) (string, ast.Expr) {
 		}
 	}
 	return "", nil
+}
+
+func eventuallyCall(sel *ast.SelectorExpr, args []ast.Expr, file *sourceFile) (string, ast.Expr) {
+	if sel.Sel.Name != "Eventually" && sel.Sel.Name != "EventuallyWithT" {
+		return "", nil
+	}
+	if id, ok := sel.X.(*ast.Ident); ok && id.Obj == nil && testifyPackage(id.Name, file) && len(args) >= 3 {
+		return id.Name + "." + sel.Sel.Name, args[2]
+	}
+	if testifyReceiver(sel.X, file) && len(args) >= 2 {
+		return "testify." + sel.Sel.Name, args[1]
+	}
+	return "", nil
+}
+
+func testifyPackage(name string, file *sourceFile) bool {
+	return importName(file, name, "github.com/stretchr/testify/assert") ||
+		importName(file, name, "github.com/stretchr/testify/require")
+}
+
+func singleInitializer(expr ast.Expr) ast.Expr {
+	id, ok := expr.(*ast.Ident)
+	if !ok || id.Obj == nil {
+		return expr
+	}
+	switch decl := id.Obj.Decl.(type) {
+	case *ast.AssignStmt:
+		if len(decl.Lhs) == 1 && len(decl.Rhs) == 1 {
+			return decl.Rhs[0]
+		}
+		return nil
+	case *ast.ValueSpec:
+		if len(decl.Names) == 1 && len(decl.Values) == 1 {
+			return decl.Values[0]
+		}
+		return nil
+	}
+	return expr
+}
+
+func testifyReceiver(expr ast.Expr, file *sourceFile) bool {
+	call, ok := singleInitializer(expr).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "New" {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && testifyPackage(id.Name, file)
 }
 
 func timeCall(name string, args []ast.Expr) (string, ast.Expr) {
@@ -280,7 +342,11 @@ func scanFile(file *sourceFile, values map[string]constExpr) []finding {
 		if value == nil || value.Kind() != constant.Int && value.Kind() != constant.Float {
 			return true
 		}
-		if constant.Compare(value, token.GEQ, constant.MakeInt64(1000000000)) {
+		limit := int64(1000000000)
+		if strings.HasSuffix(name, ".Eventually") || strings.HasSuffix(name, ".EventuallyWithT") {
+			limit = 10000000000
+		}
+		if constant.Compare(value, token.GEQ, constant.MakeInt64(limit)) {
 			return true
 		}
 		line := file.set.Position(call.Pos()).Line
