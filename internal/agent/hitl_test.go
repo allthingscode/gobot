@@ -327,7 +327,7 @@ func TestHITLManager_Persistence(t *testing.T) {
 	reqID3 := m.createRequestID(sessionKey, toolName, map[string]any{"cmd": "mv"})
 	store.approvals[reqID3] = hitlPending
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	done := make(chan struct{})
@@ -356,7 +356,11 @@ func TestHITLManager_Persistence(t *testing.T) {
 		t.Fatalf("HandleCallback failed: %v", err)
 	}
 
-	<-done
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("PreToolHook did not return after the approval callback")
+	}
 	if store.approvals[reqID3] != hitlApproved {
 		t.Errorf("expected store to be updated to approved, got %q", store.approvals[reqID3])
 	}
