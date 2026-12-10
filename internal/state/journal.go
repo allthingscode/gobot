@@ -16,6 +16,9 @@ type Journal struct {
 
 // OpenJournal opens or creates a journal file for the given workflow.
 func OpenJournal(journalDir string, id WorkflowID) (*Journal, error) {
+	if err := id.Validate(); err != nil {
+		return nil, fmt.Errorf("validate workflow ID: %w", err)
+	}
 	journalPath := filepath.Join(journalDir, string(id)+".journal")
 
 	// Ensure directory exists.
@@ -103,6 +106,9 @@ func Truncate(journalPath string) error {
 
 // RecoverWorkflow replays journal entries to reconstruct workflow state.
 func RecoverWorkflow(journalDir string, id WorkflowID, state *WorkflowState) error {
+	if err := id.Validate(); err != nil {
+		return fmt.Errorf("validate workflow ID: %w", err)
+	}
 	journalPath := filepath.Join(journalDir, string(id)+".journal")
 	entries, err := Replay(journalPath)
 	if err != nil {
