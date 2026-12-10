@@ -109,6 +109,7 @@ func (p *GeminiProvider) Embed(ctx context.Context, text string) ([]float32, err
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("x-goog-api-key", p.apiKey)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
@@ -159,7 +160,7 @@ func (p *GeminiProvider) buildURL() string {
 	if !strings.HasPrefix(model, "models/") {
 		model = "models/" + model
 	}
-	return fmt.Sprintf("%s/v1beta/%s:embedContent?key=%s", p.baseURL, model, p.apiKey)
+	return fmt.Sprintf("%s/v1beta/%s:embedContent", p.baseURL, model)
 }
 
 func (p *GeminiProvider) parseResponse(resp *http.Response, span trace.Span) ([]float32, error) {
@@ -171,7 +172,11 @@ func (p *GeminiProvider) parseResponse(resp *http.Response, span trace.Span) ([]
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		err = fmt.Errorf("gemini embed content: HTTP %d: %s", resp.StatusCode, respBody)
+		body := string(respBody)
+		if p.apiKey != "" {
+			body = strings.ReplaceAll(body, p.apiKey, "[REDACTED]")
+		}
+		err = fmt.Errorf("gemini embed content: HTTP %d: %s", resp.StatusCode, body)
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
 		return nil, err

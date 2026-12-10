@@ -104,8 +104,8 @@ func TestGeminiProvider_buildURL(t *testing.T) {
 			if strings.Contains(url, "models/models/") {
 				t.Errorf("double models/ prefix in %q", url)
 			}
-			if !strings.Contains(url, "key=secret-key") {
-				t.Errorf("url %q missing api key", url)
+			if strings.Contains(url, "secret-key") {
+				t.Errorf("url %q exposes api key", url)
 			}
 			if !strings.HasPrefix(url, geminiEmbedBaseURL) {
 				t.Errorf("url %q missing base URL", url)
