@@ -201,11 +201,17 @@ func runTreeParentHelper(args []string) {
 		if err := os.WriteFile(gate+".entered", []byte("entered"), 0o600); err != nil { //nolint:gosec // parent-owned helper gate path
 			os.Exit(2)
 		}
-		for {
+		deadline := time.Now().Add(30 * time.Second)
+		released := false
+		for !released && time.Now().Before(deadline) {
 			if _, err := os.Stat(gate + ".release"); err == nil { //nolint:gosec // parent-owned helper gate path
+				released = true
 				break
 			}
-			time.Sleep(10 * time.Millisecond) // Poll an explicit parent-owned gate.
+			time.Sleep(10 * time.Millisecond) //timing:ok poll parent startup release gate, deadline 30s
+		}
+		if !released {
+			os.Exit(2)
 		}
 	}
 
@@ -267,7 +273,6 @@ func runMemoryHelper() {
 			block[j] = byte(j)
 		}
 		blocks = append(blocks, block)
-		time.Sleep(10 * time.Millisecond)
 	}
 
 	fmt.Println("memory-helper-finished", len(blocks))
@@ -305,7 +310,7 @@ func waitForHelperPID(t *testing.T, helper *treeHelper) uint32 {
 		} else if !isPendingHelperPIDRead(err) {
 			t.Fatalf("read helper PID file: %v", err)
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(25 * time.Millisecond) //timing:ok poll helper PID file, deadline treeWaitBound 10s
 	}
 
 	if lastParseErr != nil {
@@ -344,7 +349,7 @@ func waitForProcessExit(t *testing.T, pid uint32, timeout time.Duration) {
 		if !alive {
 			return
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) //timing:ok poll process exit, deadline timeout argument
 	}
 
 	t.Fatalf("process %d still alive after %s", pid, timeout)
@@ -394,7 +399,7 @@ func waitForStartupEntry(t *testing.T, helper *treeHelper, path string) {
 	t.Helper()
 	watchdog := time.NewTimer(treeWaitBound(t, 30*time.Second, false))
 	defer watchdog.Stop()
-	ticker := time.NewTicker(10 * time.Millisecond)
+	ticker := time.NewTicker(10 * time.Millisecond) //timing:ok poll startup entry file, deadline treeWaitBound 30s
 	defer ticker.Stop()
 	for {
 		if _, err := os.Stat(path); err == nil {

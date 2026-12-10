@@ -461,7 +461,7 @@ func testTelegramStartupCase(t *testing.T, tc telegramStartupCase) {
 		}
 		// Wait for publication before canceling the offline loop.
 		go func() {
-			ticker := time.NewTicker(10 * time.Millisecond)
+			ticker := time.NewTicker(10 * time.Millisecond) //timing:ok poll startup marker, deadline 5s
 			defer ticker.Stop()
 			for {
 				select {

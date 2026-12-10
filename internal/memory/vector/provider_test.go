@@ -332,7 +332,7 @@ func TestGeminiProvider_Embed_RequestBounds(t *testing.T) {
 			t.Parallel()
 			ts, _ := newServer(t, mode)
 			p := build(ts.URL, time.Hour)
-			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond) //timing:ok test stalled embedding honors parent deadline
 			defer cancel()
 			err := run(t, func() error { _, e := p.Embed(ctx, "hello"); return e })
 			if !errors.Is(err, context.DeadlineExceeded) {

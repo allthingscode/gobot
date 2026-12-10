@@ -139,7 +139,6 @@ func TestDispatchTracer_TraceToolExecution(t *testing.T) {
 	dt := NewDispatchTracer(p)
 
 	result, err := dt.TraceToolExecution(context.Background(), "session-abc", "shell", func(_ context.Context) (string, error) {
-		time.Sleep(1 * time.Millisecond) // Ensure some duration
 		return "output", nil
 	})
 	if err != nil {
@@ -433,7 +432,7 @@ func TestNewProvider_OTLPPath(t *testing.T) {
 		t.Error("Tracer() should be non-nil after OTLP init")
 	}
 	// Shutdown with a short timeout — export will fail but that is expected.
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond) //timing:ok deadline expected to expire: shutdown with unreachable exporter
 	defer cancel()
 	_ = p.Shutdown(ctx) // error expected (unreachable endpoint); ignore
 }

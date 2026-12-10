@@ -114,7 +114,7 @@ func TestExecutorContextErrors(t *testing.T) {
 			want := context.Canceled
 			if name == "deadline" {
 				cancel()
-				ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+				ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second)) //timing:ok test already expired action deadline
 				want = context.DeadlineExceeded
 			} else {
 				cancel()

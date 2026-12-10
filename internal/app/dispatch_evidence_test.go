@@ -198,7 +198,7 @@ func TestApprovalAndConflictDispatchEvidence(t *testing.T) {
 				}
 				deadline := time.Now().Add(5 * time.Second)
 				for traced && len(recorder.Ended()) == 0 && time.Now().Before(deadline) {
-					time.Sleep(time.Millisecond)
+					time.Sleep(time.Millisecond) //timing:ok poll ended dispatch span, deadline 5s
 				}
 				if traced {
 					spans := recorder.Ended()

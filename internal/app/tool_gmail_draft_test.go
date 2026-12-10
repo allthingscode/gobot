@@ -226,7 +226,7 @@ func TestDraftDeadline(t *testing.T) {
 	tool := &draftReplyTool{factory: func(context.Context, string) (draftReplyService, error) { return fake, nil }}
 	api := &calendarApprovalAPI{requests: make(chan calendarApprovalRequest, 1)}
 	hitl := agent.NewHITLManager(api, nil, nil)
-	base, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	base, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond) //timing:ok test approval deadline expiry without writing draft
 	defer cancel()
 	ctx := context.WithValue(base, draftAuthorizationKey{}, &draftAuthorization{})
 	_, err := tool.executeApproved(ctx, "telegram:123", map[string]any{"message_id": "abc", "body": "reply"}, hitl)

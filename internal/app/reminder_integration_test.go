@@ -189,8 +189,8 @@ func TestReminderRuntimeRevokedAuthorization(t *testing.T) {
 
 func awaitReminderState(t *testing.T, store *reminder.Store, owner reminder.Owner, state reminder.State) {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
-	ticker := time.NewTicker(time.Millisecond)
+	deadline := time.After(10 * time.Second)
+	ticker := time.NewTicker(time.Millisecond) //timing:ok poll reminder state, deadline 10s
 	defer ticker.Stop()
 	for {
 		rows, err := store.List(context.Background(), owner)

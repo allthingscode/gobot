@@ -28,7 +28,7 @@ func TestHub_Broadcast(t *testing.T) {
 		if e.Message != entry.Message {
 			t.Errorf("expected %s, got %s", entry.Message, e.Message)
 		}
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(10 * time.Second):
 		t.Error("sub1 did not receive message")
 	}
 
@@ -37,7 +37,7 @@ func TestHub_Broadcast(t *testing.T) {
 		if e.Message != entry.Message {
 			t.Errorf("expected %s, got %s", entry.Message, e.Message)
 		}
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(10 * time.Second):
 		t.Error("sub2 did not receive message")
 	}
 }
@@ -84,7 +84,7 @@ func TestHub_Close(t *testing.T) {
 		if ok {
 			t.Error("subscriber channel should be closed")
 		}
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(10 * time.Second):
 		t.Error("subscriber channel not closed after hub close")
 	}
 

@@ -728,7 +728,7 @@ func TestShutdownJoinsInProgressIndexing(t *testing.T) {
 	c.SetSemanticDedupThreshold(0)
 	c.ConsolidateAsync("session", strings.Repeat("reply ", 20))
 	awaitWorker(t, started)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond) //timing:ok test shutdown deadline while embedding is blocked
 	defer cancel()
 	if err := c.Shutdown(ctx); !errors.Is(err, ErrDrainTimeout) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("indexing was not counted: %v", err)
