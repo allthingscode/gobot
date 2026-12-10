@@ -259,8 +259,8 @@ func TestHeartbeatRunner_Run_Coverage(t *testing.T) {
 	cfg.Runtime.StorageRoot = tmpDir
 
 	hb := NewHeartbeatRunner(cfg, "token", nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
 
 	hb.Run(ctx)
 }

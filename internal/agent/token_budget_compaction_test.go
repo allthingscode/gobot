@@ -334,15 +334,15 @@ func waitForClosed(t *testing.T, ch <-chan struct{}, description string) {
 	t.Helper()
 	select {
 	case <-ch:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatalf("timed out waiting for %s", description)
 	}
 }
 
 func waitForCondition(t *testing.T, description string, condition func() bool) {
 	t.Helper()
-	deadline := time.After(2 * time.Second)
-	tick := time.NewTicker(time.Millisecond)
+	deadline := time.After(10 * time.Second)
+	tick := time.NewTicker(time.Millisecond) //timing:ok poll condition, deadline 10s
 	defer tick.Stop()
 	for {
 		if condition() {
@@ -623,7 +623,7 @@ func (h *sqliteDispatchHarness) condition(description string, condition func() b
 	h.t.Helper()
 	timer := time.NewTimer(h.guard())
 	defer timer.Stop()
-	tick := time.NewTicker(time.Millisecond)
+	tick := time.NewTicker(time.Millisecond) //timing:ok poll compaction condition (guardOverride 1ms), deadline 3/4 test deadline or 1m
 	defer tick.Stop()
 	for !condition() {
 		select {

@@ -271,7 +271,7 @@ func checkScheduleCancellation(t *testing.T, expired bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	if expired {
 		cancel()
-		ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second)) //timing:ok test already expired calendar request deadline
 	}
 	defer cancel()
 	entered := make(chan context.Context, 2)

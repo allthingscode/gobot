@@ -413,11 +413,16 @@ func TestMCPServerHelperProcess(t *testing.T) {
 		if req.Method == "notifications/initialized" && behavior == "stall_after_init" {
 			// The parent owns this fixture's lifetime. Leave stdin unread until
 			// it removes the gate or terminates us through MCPServer.stop.
-			ticker := time.NewTicker(10 * time.Millisecond)
-			for range ticker.C {
-				if _, err := os.Stat(os.Getenv("GO_MCP_LIFETIME")); errors.Is(err, os.ErrNotExist) { //nolint:gosec // parent-owned test fixture path
-					ticker.Stop()
-					os.Exit(0)
+			ticker := time.NewTicker(10 * time.Millisecond) //timing:ok poll MCP fixture lifetime gate, deadline 30s
+			watchdog := time.NewTimer(30 * time.Second)
+			for {
+				select {
+				case <-ticker.C:
+					if _, err := os.Stat(os.Getenv("GO_MCP_LIFETIME")); errors.Is(err, os.ErrNotExist) { //nolint:gosec // parent-owned test fixture path
+						os.Exit(0)
+					}
+				case <-watchdog.C:
+					os.Exit(2)
 				}
 			}
 		}

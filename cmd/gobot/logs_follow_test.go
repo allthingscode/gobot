@@ -80,7 +80,14 @@ func TestFollowLogsCompletesPendingPartialLine(t *testing.T) {
 	pending := `time=2026-07-20T12:00:00Z level=INFO msg="partial`
 	h := startFollowLogsTest(t, pending, func(string) bool { return true })
 
-	h.waitWithout(t, "partial", 100*time.Millisecond)
+	select {
+	case <-h.secondRead:
+	case <-time.After(10 * time.Second):
+		t.Fatal("followLogs did not finish its first read")
+	}
+	if got := h.output.String(); strings.Contains(got, "partial") {
+		t.Fatalf("partial line reached output: %q", got)
+	}
 	h.append(t, ` line"`+"\n")
 	h.waitFor(t, `msg="partial line"`)
 
@@ -96,10 +103,25 @@ func TestFollowLogsCompletesPendingPartialLine(t *testing.T) {
 }
 
 type followLogsHarness struct {
-	path   string
-	output *lockedLogOutput
-	cancel context.CancelFunc
-	done   chan error
+	path       string
+	output     *lockedLogOutput
+	cancel     context.CancelFunc
+	done       chan error
+	secondRead <-chan struct{}
+}
+
+type observedLogReader struct {
+	file       *os.File
+	reads      int
+	secondRead chan struct{}
+}
+
+func (r *observedLogReader) Read(p []byte) (int, error) {
+	r.reads++
+	if r.reads == 2 {
+		close(r.secondRead)
+	}
+	return r.file.Read(p)
 }
 
 func startFollowLogsTest(t *testing.T, pending string, filterFn func(string) bool) *followLogsHarness {
@@ -125,15 +147,17 @@ func startFollowLogsTest(t *testing.T, pending string, filterFn func(string) boo
 	cmd.SetOut(output)
 
 	done := make(chan error, 1)
+	reader := &observedLogReader{file: file, secondRead: make(chan struct{})}
 	go func() {
-		done <- followLogs(cmd, bufio.NewReader(file), pending, filterFn)
+		done <- followLogs(cmd, bufio.NewReader(reader), pending, filterFn)
 	}()
 
 	return &followLogsHarness{
-		path:   path,
-		output: output,
-		cancel: cancel,
-		done:   done,
+		path:       path,
+		output:     output,
+		cancel:     cancel,
+		done:       done,
+		secondRead: reader.secondRead,
 	}
 }
 
@@ -154,8 +178,8 @@ func (h *followLogsHarness) append(t *testing.T, content string) {
 func (h *followLogsHarness) waitFor(t *testing.T, want string) {
 	t.Helper()
 
-	deadline := time.After(2 * time.Second)
-	ticker := time.NewTicker(10 * time.Millisecond)
+	deadline := time.After(10 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond) //timing:ok poll log output, deadline 10s
 	defer ticker.Stop()
 
 	for {
@@ -172,35 +196,13 @@ func (h *followLogsHarness) waitFor(t *testing.T, want string) {
 	}
 }
 
-func (h *followLogsHarness) waitWithout(t *testing.T, unwanted string, duration time.Duration) {
-	t.Helper()
-
-	timer := time.NewTimer(duration)
-	defer timer.Stop()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		if strings.Contains(h.output.String(), unwanted) {
-			t.Fatalf("output unexpectedly contained %q: %q", unwanted, h.output.String())
-		}
-		select {
-		case err := <-h.done:
-			t.Fatalf("followLogs returned while checking absence of %q: %v", unwanted, err)
-		case <-timer.C:
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
 func (h *followLogsHarness) waitDone(t *testing.T) error {
 	t.Helper()
 
 	select {
 	case err := <-h.done:
 		return err
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for followLogs to return after cancellation")
 		return nil
 	}

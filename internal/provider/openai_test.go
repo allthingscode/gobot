@@ -225,7 +225,7 @@ func runStallMatrix(t *testing.T, newCall func(t *testing.T, server *httptest.Se
 			t.Parallel()
 			ts, _ := newStallServer(t, mode)
 			call := newCall(t, ts, time.Hour)
-			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond) //timing:ok test stalled provider honors parent deadline
 			defer cancel()
 			err := runGuarded(t, func() error { return call(ctx) })
 			if !errors.Is(err, context.DeadlineExceeded) {

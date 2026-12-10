@@ -215,7 +215,7 @@ func checkSessionLockMetrics(t *testing.T) {
 	}()
 
 	synctest.Wait()
-	time.Sleep(20 * time.Millisecond) // Advances the bubble clock while the waiter is held.
+	time.Sleep(20 * time.Millisecond) //timing:ok advance synctest fake clock while waiter is held
 	l.Unlock()
 	if err := <-errCh; err != nil {
 		t.Fatalf("waiter failed: %v", err)
