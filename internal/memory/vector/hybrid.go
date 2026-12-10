@@ -186,7 +186,6 @@ func MergeResults(ftsResults []FTSResult, vecResults []chromem.Result, k int) []
 	return merged
 }
 
-//nolint:cyclop,gocognit // MMR algorithm requires nested loops and multiple checks; splitting would reduce clarity.
 func applyMMR(results []chromem.Result, lambda float32, limit int) []chromem.Result {
 	if limit >= len(results) {
 		limit = len(results)
@@ -204,37 +203,7 @@ func applyMMR(results []chromem.Result, lambda float32, limit int) []chromem.Res
 	}
 
 	for len(selected) < limit && len(unselected) > 0 {
-		bestIdx := -1
-		var bestScore float32 = -math.MaxFloat32
-		bestUnselectedIdx := -1
-
-		for i, idx := range unselected {
-			candidate := results[idx]
-			sim1 := candidate.Similarity
-
-			var maxSim2 float32 = 0
-			for _, sIdx := range selectedIdx {
-				sim2 := cosineSimilarity(candidate.Embedding, results[sIdx].Embedding)
-				if sim2 > maxSim2 {
-					maxSim2 = sim2
-				}
-			}
-
-			mmrScore := lambda*sim1 - (1-lambda)*maxSim2
-			if math.IsNaN(float64(mmrScore)) {
-				mmrScore = 0
-			}
-			if mmrScore > bestScore {
-				bestScore = mmrScore
-				bestIdx = idx
-				bestUnselectedIdx = i
-			}
-		}
-
-		if bestIdx == -1 {
-			bestIdx = unselected[0]
-			bestUnselectedIdx = 0
-		}
+		bestIdx, bestUnselectedIdx := bestMMRCandidate(results, selectedIdx, unselected, lambda)
 
 		selected = append(selected, results[bestIdx])
 		selectedIdx = append(selectedIdx, bestIdx)
@@ -242,6 +211,38 @@ func applyMMR(results []chromem.Result, lambda float32, limit int) []chromem.Res
 	}
 
 	return selected
+}
+
+func bestMMRCandidate(results []chromem.Result, selectedIdx, unselected []int, lambda float32) (bestIdx, bestUnselectedIdx int) {
+	bestIdx, bestUnselectedIdx = -1, -1
+	var bestScore float32 = -math.MaxFloat32
+	for i, idx := range unselected {
+		score := mmrScore(results[idx], results, selectedIdx, lambda)
+		if score > bestScore {
+			bestScore = score
+			bestIdx = idx
+			bestUnselectedIdx = i
+		}
+	}
+	if bestIdx == -1 {
+		return unselected[0], 0
+	}
+	return bestIdx, bestUnselectedIdx
+}
+
+func mmrScore(candidate chromem.Result, results []chromem.Result, selectedIdx []int, lambda float32) float32 {
+	var maxSim2 float32
+	for _, idx := range selectedIdx {
+		sim2 := cosineSimilarity(candidate.Embedding, results[idx].Embedding)
+		if sim2 > maxSim2 {
+			maxSim2 = sim2
+		}
+	}
+	score := lambda*candidate.Similarity - (1-lambda)*maxSim2
+	if math.IsNaN(float64(score)) {
+		score = 0
+	}
+	return score
 }
 
 func cosineSimilarity(a, b []float32) float32 {
