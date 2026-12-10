@@ -315,29 +315,47 @@ func TestRebuild_NonexistentDir(t *testing.T) {
 	}
 }
 
-func TestMemoryStore_Rebuild_Limit(t *testing.T) {
+func TestRebuildUsesProductionLimit(t *testing.T) {
 	t.Parallel()
 	store := newTestStore(t)
+	if maxRebuildFiles != 10_000 {
+		t.Fatalf("maxRebuildFiles = %d, want 10000", maxRebuildFiles)
+	}
+	if store.rebuildLimit != maxRebuildFiles {
+		t.Fatalf("rebuildLimit = %d, want %d", store.rebuildLimit, maxRebuildFiles)
+	}
+	if got := (&MemoryStore{}).effectiveRebuildLimit(); got != maxRebuildFiles {
+		t.Fatalf("zero-value store limit = %d, want %d", got, maxRebuildFiles)
+	}
+}
+
+func TestMemoryStore_Rebuild_Limit(t *testing.T) {
+	t.Parallel()
+	const limit = 5
+	store := newTestStore(t)
+	store.rebuildLimit = limit
 	root := t.TempDir()
-	setupRebuildLimit(t, root)
+	setupRebuildLimit(t, root, limit)
 	n, err := store.Rebuild(root)
-	if n != maxRebuildFiles || err != nil {
+	if n != limit || err != nil {
 		t.Fatalf("exact cap: count=%d err=%v", n, err)
 	}
 	if err := writeFile(filepath.Join(root, "z-extra.md"), "extra"); err != nil {
 		t.Fatal(err)
 	}
 	n, err = store.Rebuild(root)
-	if n != maxRebuildFiles || err == nil || !strings.Contains(err.Error(), "truncated") {
+	if n != limit || err == nil || !strings.Contains(err.Error(), "truncated") {
 		t.Fatalf("over cap: count=%d err=%v", n, err)
 	}
 }
 
 func TestRebuildTruncationPreservesEarlierFailure(t *testing.T) {
 	t.Parallel()
+	const limit = 5
 	store := newTestStore(t)
+	store.rebuildLimit = limit
 	root := t.TempDir()
-	setupRebuildLimit(t, root)
+	setupRebuildLimit(t, root, limit)
 	for _, name := range []string{"a-failed.md", "z-extra.md"} {
 		if err := writeFile(filepath.Join(root, name), "summary"); err != nil {
 			t.Fatal(err)
@@ -349,7 +367,7 @@ func TestRebuildTruncationPreservesEarlierFailure(t *testing.T) {
 		}
 		return os.ReadFile(path)
 	})
-	if n != maxRebuildFiles || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "truncated") || !strings.Contains(err.Error(), "skipped 1") {
+	if n != limit || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "truncated") || !strings.Contains(err.Error(), "skipped 1") {
 		t.Fatalf("lost partial/truncation status: count=%d err=%v", n, err)
 	}
 }
@@ -369,9 +387,9 @@ func TestRebuildBoundsFailureDetails(t *testing.T) {
 	}
 }
 
-func setupRebuildLimit(t *testing.T, root string) {
+func setupRebuildLimit(t *testing.T, root string, limit int) {
 	t.Helper()
-	for i := 0; i < maxRebuildFiles; i++ {
+	for i := 0; i < limit; i++ {
 		if err := writeFile(filepath.Join(root, fmt.Sprintf("session-%05d.md", i)), "Summary: mock"); err != nil {
 			t.Fatal(err)
 		}

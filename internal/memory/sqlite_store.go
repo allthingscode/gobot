@@ -56,7 +56,8 @@ func GetMemoryStore(dbDir string) (*MemoryStore, error) {
 //
 // revive:disable:exported
 type MemoryStore struct {
-	db *sql.DB
+	db           *sql.DB
+	rebuildLimit int
 }
 
 // NewMemoryStore opens (or creates) the memory database at
@@ -85,7 +86,7 @@ func NewMemoryStore(dbDir string) (*MemoryStore, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("memory: schema: %w", err)
 	}
-	return &MemoryStore{db: db}, nil
+	return &MemoryStore{db: db, rebuildLimit: maxRebuildFiles}, nil
 }
 
 func initMemorySchema(db *sql.DB) error {
@@ -276,7 +277,15 @@ func (m *MemoryStore) Rebuild(sessionDir string) (int, error) {
 	return m.rebuildWithReader(sessionDir, os.ReadFile)
 }
 
+func (m *MemoryStore) effectiveRebuildLimit() int {
+	if m.rebuildLimit > 0 {
+		return m.rebuildLimit
+	}
+	return maxRebuildFiles
+}
+
 func (m *MemoryStore) rebuildWithReader(sessionDir string, readFile func(string) ([]byte, error)) (int, error) {
+	limit := m.effectiveRebuildLimit()
 	count, skipped := 0, 0
 	var failures []error
 	recordFailure := func(err error) {
@@ -292,8 +301,8 @@ func (m *MemoryStore) rebuildWithReader(sessionDir string, readFile func(string)
 		if d.IsDir() || !strings.HasSuffix(path, ".md") {
 			return nil
 		}
-		if count >= maxRebuildFiles {
-			return fmt.Errorf("truncated at %d successfully indexed files: next source %s", maxRebuildFiles, path)
+		if count >= limit {
+			return fmt.Errorf("truncated at %d successfully indexed files: next source %s", limit, path)
 		}
 		data, err := readFile(path)
 		if err != nil {
