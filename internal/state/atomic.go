@@ -1,3 +1,4 @@
+// Package state provides atomic file writes, session paths, and page constraint storage.
 package state
 
 import (

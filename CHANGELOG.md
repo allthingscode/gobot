@@ -23,6 +23,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
   `gpt-6-luna`. Retired and shut-down entries (Gemini 1.5/2.0, Claude 3.x,
   GPT-4/3.5, o1) are gone.
 
+### Removed
+
+- Workflow state and the `gobot state` CLI commands; they were unreachable at runtime (C-413; R-051 finding D superseded). Existing data is left in place. The owner may delete `<storage root>/state/workflows/`, `<storage root>/state/locks/` and `<storage root>/state/archived/` by hand. Keep `<storage root>/state/page_constraints/`, which is still in use.
+
 ### Fixed
 
 - **`gobot doctor` Gemini probe called a shut-down model.** The live probe sent

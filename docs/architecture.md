@@ -90,7 +90,7 @@ This document provides a deep dive into gobot's architecture, covering data flow
 | `sandbox` | `internal/sandbox` | Tool sandboxing and execution isolation | `executor_windows.go`, `executor_other.go` |
 | `secrets` | `internal/secrets` | Encrypted secrets storage (cross-platform) | `secrets.go` |
 | `shell` | `internal/shell` | Shell command execution tool | `redirect.go`, `clixml.go` |
-| `state` | `internal/state` | Durable agent state with atomic writes and file locking | `manager.go` |
+| `state` | `internal/state` | Atomic file writes, session path migration, and page constraints | `atomic.go`, `paths.go`, `page_constraints.go` |
 | `telegram` | `internal/telegram` | Pure Markdown-to-Telegram-HTML formatting (no client; the client is `app.TgAPI`) | `formatter.go` |
 | `testutil` | `internal/testutil` | Shared test helpers (table-driven test utilities) | `faulty_server.go` |
 | `cmd/gobot` | `cmd/gobot` | Main binary entrypoint and CLI commands; `cmdRun` calls `app.RunAgent` | `main.go`, `cli_*.go` |
