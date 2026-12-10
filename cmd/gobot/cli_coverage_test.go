@@ -237,51 +237,6 @@ func TestCmdClearCheckpointIsIdempotentForMissingThread(t *testing.T) {
 	}
 }
 
-func TestCmdStateListReportsEmptyState(t *testing.T) {
-	tempDir := setupTestHome(t)
-	writeTestConfig(t, tempDir)
-
-	out := captureStdout(t, func() {
-		cmd := cmdState()
-		cmd.SetArgs([]string{"list"})
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("Execute: %v", err)
-		}
-	})
-
-	if !strings.Contains(out, "No active workflows") {
-		t.Fatalf("expected empty state output, got %q", out)
-	}
-}
-
-func TestCmdStateMissingWorkflowErrors(t *testing.T) {
-	tempDir := setupTestHome(t)
-	writeTestConfig(t, tempDir)
-
-	tests := []struct {
-		name     string
-		args     []string
-		wantText string
-	}{
-		{name: "inspect", args: []string{"inspect", "nonexistent-wf"}, wantText: "loading workflow"},
-		{name: "archive", args: []string{"archive", "nonexistent-wf"}, wantText: "archiving workflow"},
-		{name: "recover", args: []string{"recover", "nonexistent-wf"}, wantText: "recovering workflow"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := cmdState()
-			cmd.SetArgs(tc.args)
-			err := cmd.Execute()
-			if err == nil {
-				t.Fatal("expected missing workflow error")
-			}
-			if !strings.Contains(err.Error(), tc.wantText) {
-				t.Fatalf("expected %q context, got %v", tc.wantText, err)
-			}
-		})
-	}
-}
-
 func TestCmdTasksRequireOAuthToken(t *testing.T) {
 	tempDir := setupTestHome(t)
 	writeTestConfig(t, tempDir)

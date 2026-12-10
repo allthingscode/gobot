@@ -159,6 +159,12 @@ func TestWriteFileAtomic_OverwritesExisting(t *testing.T) {
 	}
 }
 
+type jsonTestRecord struct {
+	ID      string `json:"id"`
+	Status  string `json:"status"`
+	Version int    `json:"version"`
+}
+
 func TestReadFileJSON_Success(t *testing.T) {
 	t.Parallel()
 	tempDir := t.TempDir()
@@ -170,7 +176,7 @@ func TestReadFileJSON_Success(t *testing.T) {
 		t.Fatalf("Failed to write test file: %v", err)
 	}
 
-	var state WorkflowState
+	var state jsonTestRecord
 	err := ReadFileJSON(jsonPath, &state)
 	if err != nil {
 		t.Fatalf("ReadFileJSON failed: %v", err)
@@ -179,8 +185,8 @@ func TestReadFileJSON_Success(t *testing.T) {
 	if state.ID != "wf-123" {
 		t.Errorf("ID = %q, want %q", state.ID, "wf-123")
 	}
-	if state.Status != StatusRunning {
-		t.Errorf("Status = %q, want %q", state.Status, StatusRunning)
+	if state.Status != "running" {
+		t.Errorf("Status = %q, want %q", state.Status, "running")
 	}
 	if state.Version != 1 {
 		t.Errorf("Version = %d, want %d", state.Version, 1)
@@ -192,7 +198,7 @@ func TestReadFileJSON_FileNotFound(t *testing.T) {
 	tempDir := t.TempDir()
 	nonExistent := filepath.Join(tempDir, "nonexistent.json")
 
-	var state WorkflowState
+	var state jsonTestRecord
 	err := ReadFileJSON(nonExistent, &state)
 	if err == nil {
 		t.Error("Expected error for non-existent file, got nil")
@@ -209,7 +215,7 @@ func TestReadFileJSON_InvalidJSON(t *testing.T) {
 		t.Fatalf("Failed to write test file: %v", err)
 	}
 
-	var state WorkflowState
+	var state jsonTestRecord
 	err := ReadFileJSON(jsonPath, &state)
 	if err == nil {
 		t.Error("Expected error for invalid JSON, got nil")
@@ -221,9 +227,9 @@ func TestWriteFileJSON_Success(t *testing.T) {
 	tempDir := t.TempDir()
 	jsonPath := filepath.Join(tempDir, "output.json")
 
-	state := WorkflowState{
+	state := jsonTestRecord{
 		ID:      "wf-456",
-		Status:  StatusPending,
+		Status:  "pending",
 		Version: 2,
 	}
 
@@ -233,7 +239,7 @@ func TestWriteFileJSON_Success(t *testing.T) {
 	}
 
 	// Read back and verify.
-	var got WorkflowState
+	var got jsonTestRecord
 	if err := ReadFileJSON(jsonPath, &got); err != nil {
 		t.Fatalf("Failed to read back JSON: %v", err)
 	}

@@ -43,6 +43,8 @@ resolves data under `$GOBOT_HOME/data`; to keep data at the legacy `~/gobot_data
 `GOBOT_STORAGE` explicitly. You can also override the data root for a one-shot `gobot init` with
 `--root <path>` (which sets `GOBOT_STORAGE` for that invocation).
 
+Workflow state was retired (C-413). The owner may delete the orphaned `<storage root>/state/workflows/`, `<storage root>/state/locks/` and `<storage root>/state/archived/` directories by hand. Do not delete `<storage root>/state/` itself: `<storage root>/state/page_constraints/` is still in use.
+
 ---
 
 ## Reformatting config.json

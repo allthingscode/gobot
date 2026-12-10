@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,7 +14,6 @@ import (
 	"github.com/allthingscode/gobot/internal/config"
 	agentctx "github.com/allthingscode/gobot/internal/context"
 	"github.com/allthingscode/gobot/internal/secrets"
-	"github.com/allthingscode/gobot/internal/state"
 	"github.com/spf13/cobra"
 )
 
@@ -216,44 +214,6 @@ func TestCmdSecretsListAndDelete(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // uses global env/config
-func TestCmdStateListAndInspectActiveWorkflow(t *testing.T) {
-	tempDir := setupTestHome(t)
-	stateDir := filepath.Join(tempDir, "state")
-	manager := state.NewManager(state.ManagerConfig{StateDir: stateDir, LockTimeout: time.Second, MaxRetries: 1})
-	if err := manager.Init(); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
-	data, err := json.Marshal(map[string]string{"task": "demo"})
-	if err != nil {
-		t.Fatalf("Marshal: %v", err)
-	}
-	if _, err := manager.CreateWorkflow("wf-1", data); err != nil {
-		t.Fatalf("CreateWorkflow: %v", err)
-	}
-
-	listOut := captureStdout(t, func() {
-		cmd := cmdStateList()
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("list Execute: %v", err)
-		}
-	})
-	if !strings.Contains(listOut, "wf-1") || !strings.Contains(listOut, "pending") {
-		t.Fatalf("expected workflow in list output, got %q", listOut)
-	}
-
-	inspectOut := captureStdout(t, func() {
-		cmd := cmdStateInspect()
-		cmd.SetArgs([]string{"wf-1"})
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("inspect Execute: %v", err)
-		}
-	})
-	if !strings.Contains(inspectOut, "Workflow ID:    wf-1") || !strings.Contains(inspectOut, `"task": "demo"`) {
-		t.Fatalf("expected workflow details, got %q", inspectOut)
-	}
-}
-
 //nolint:paralleltest // uses global env/config and cached checkpoint handles
 func TestCmdCheckpointsListsMultipleResumableSessions(t *testing.T) {
 	tempDir := setupTestHome(t)
@@ -334,46 +294,6 @@ func TestCmdResumePrintsTruncatedTailPreview(t *testing.T) {
 	}
 	if strings.Contains(out, "message-01 outside preview") || strings.Contains(out, "message-02 outside preview") {
 		t.Fatalf("resume output included messages outside preview window: %q", out)
-	}
-}
-
-//nolint:paralleltest // uses global env/config
-func TestCmdStateRecoverReportsRecoveredRunningWorkflow(t *testing.T) {
-	tempDir := setupTestHome(t)
-	writeTestConfig(t, tempDir)
-
-	manager := state.NewManager(state.ManagerConfig{
-		StateDir:    filepath.Join(tempDir, "state"),
-		LockTimeout: time.Second,
-		MaxRetries:  1,
-	})
-	if err := manager.Init(); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
-	if _, err := manager.CreateWorkflow("wf-recover-cli", json.RawMessage(`{"step": "running"}`)); err != nil {
-		t.Fatalf("CreateWorkflow: %v", err)
-	}
-	if err := manager.UpdateStatus("wf-recover-cli", state.StatusRunning); err != nil {
-		t.Fatalf("UpdateStatus: %v", err)
-	}
-
-	out := captureStdout(t, func() {
-		cmd := cmdState()
-		cmd.SetArgs([]string{"recover", "wf-recover-cli"})
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("Execute: %v", err)
-		}
-	})
-
-	for _, want := range []string{
-		"Recovered workflow wf-recover-cli",
-		"Status: failed",
-		"Version:",
-		"Workflow was running during crash. Review state before resuming.",
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("expected recover output to contain %q, got %q", want, out)
-		}
 	}
 }
 

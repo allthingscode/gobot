@@ -1,59 +1,13 @@
 package state_test
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/allthingscode/gobot/internal/state"
 )
-
-func TestWorkflowIDPathContainment(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"forward", "escape", "backslash", "windows escape", "device", "ads"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			checkWorkflowIDPathContainment(t, name)
-		})
-	}
-}
-
-func checkWorkflowIDPathContainment(t *testing.T, name string) {
-	t.Helper()
-	root := t.TempDir()
-	stateRoot := filepath.Join(root, "state")
-	m := state.NewManager(state.ManagerConfig{StateDir: stateRoot, LockTimeout: 150 * time.Millisecond})
-	if err := m.Init(); err != nil {
-		t.Fatal(err)
-	}
-	ids := map[string]state.WorkflowID{"forward": "../outside", "escape": "../../outside", "backslash": `..\outside`, "windows escape": `..\..\outside`, "device": "CON", "ads": "a:b"}
-	id := ids[name]
-	_, createErr := m.CreateWorkflow(id, json.RawMessage(`{}`))
-	updateErr := m.UpdateStatus(id, state.StatusCompleted)
-	walkErr := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(stateRoot, path)
-		if err != nil {
-			return err
-		}
-		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			t.Errorf("file outside state root: %s (create: %v, update: %v)", path, createErr, updateErr)
-		}
-		return nil
-	})
-	if walkErr != nil {
-		t.Fatal(walkErr)
-	}
-}
 
 func TestPageConstraintSessionPathIsolation(t *testing.T) {
 	t.Parallel()

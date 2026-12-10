@@ -18,27 +18,6 @@ func reservedDevice(s string) bool {
 	return len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9'
 }
 
-// Validate checks an ID before it is used as an on-disk name. Case-only IDs
-// can alias on Windows. StateHook.OnWorkflowStart accepts caller-supplied IDs;
-// no workflow ID generator is wired there to prevent case-only collisions.
-func (id WorkflowID) Validate() error {
-	s := string(id)
-	if s == "" || len(s) > 128 || s == "." || s == ".." || strings.HasSuffix(s, ".") || reservedDevice(s) {
-		return fmt.Errorf("invalid workflow ID %q", id)
-	}
-	for i := range len(s) {
-		c := s[i]
-		if !validWorkflowByte(c) {
-			return fmt.Errorf("invalid workflow ID %q", id)
-		}
-	}
-	return nil
-}
-
-func validWorkflowByte(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-'
-}
-
 // SessionPathComponent encodes a key for case-insensitive filesystems. Keys over
 // 120 bytes use a collision-resistant SHA-256 suffix rather than strict injection.
 func SessionPathComponent(key string) string {

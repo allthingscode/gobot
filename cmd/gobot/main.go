@@ -64,7 +64,6 @@ func buildRootCmd() *cobra.Command {
 		cmdEmail(),
 		cmdCalendar(),
 		cmdTasks(),
-		cmdState(),
 	)
 	return root
 }

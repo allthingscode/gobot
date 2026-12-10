@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/allthingscode/gobot/internal/state"
 )
@@ -125,14 +124,13 @@ func TestIdentifierComponents(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		key, encoded string
-		valid        bool
 	}{
-		{"../x", "_2e_2e_2fx", false}, {`..\x`, "_2e_2e_5cx", false},
-		{`C:\x`, "_43_3a_5cx", false}, {`\\?\C:\x`, "_5c_5c_3f_5c_43_3a_5cx", false},
-		{"a:stream", "a_3astream", false}, {"CON", "_43_4f_4e", false},
-		{"con.txt", "_63on_2etxt", false}, {"a.", "a_2e", false}, {"a ", "a_20", false},
-		{"A", "_41", true}, {"a", "a", true}, {"", "_empty", false},
-		{"a_b", "a_5fb", true}, {"a_5fb", "a_5f5fb", true},
+		{"../x", "_2e_2e_2fx"}, {`..\x`, "_2e_2e_5cx"},
+		{`C:\x`, "_43_3a_5cx"}, {`\\?\C:\x`, "_5c_5c_3f_5c_43_3a_5cx"},
+		{"a:stream", "a_3astream"}, {"CON", "_43_4f_4e"},
+		{"con.txt", "_63on_2etxt"}, {"a.", "a_2e"}, {"a ", "a_20"},
+		{"A", "_41"}, {"a", "a"}, {"", "_empty"},
+		{"a_b", "a_5fb"}, {"a_5fb", "a_5f5fb"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.key, func(t *testing.T) {
@@ -140,46 +138,11 @@ func TestIdentifierComponents(t *testing.T) {
 			if got := state.SessionPathComponent(tc.key); got != tc.encoded {
 				t.Errorf("component = %q, want %q", got, tc.encoded)
 			}
-			if got := state.WorkflowID(tc.key).Validate() == nil; got != tc.valid {
-				t.Errorf("valid = %v, want %v", got, tc.valid)
-			}
 		})
 	}
 	long := strings.Repeat("z", 130)
 	if got := state.SessionPathComponent(long); len(got) != 129 || !strings.HasPrefix(got, strings.Repeat("z", 64)+"_") {
 		t.Errorf("long component = %q", got)
-	}
-	if state.WorkflowID(long).Validate() == nil {
-		t.Error("long workflow ID accepted")
-	}
-}
-
-func TestWorkflowEntryValidation(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	m := state.NewManager(state.ManagerConfig{StateDir: root, LockTimeout: time.Second})
-	bad := state.WorkflowID("../outside")
-	checks := map[string]struct {
-		prefix string
-		check  func() error
-	}{
-		"create":       {"create workflow", func() error { _, err := m.CreateWorkflow(bad, nil); return err }},
-		"save":         {"save checkpoint", func() error { return m.SaveCheckpoint(&state.WorkflowState{ID: bad}) }},
-		"load":         {"load workflow", func() error { _, err := m.LoadWorkflow(bad); return err }},
-		"recover load": {"load with recovery", func() error { _, err := m.LoadWithRecovery(bad); return err }},
-		"update":       {"update status", func() error { return m.UpdateStatus(bad, state.StatusCompleted) }},
-		"archive":      {"archive workflow", func() error { return m.Archive(bad) }},
-		"journal":      {"validate workflow ID", func() error { _, err := state.OpenJournal(root, bad); return err }},
-		"replay":       {"validate workflow ID", func() error { return state.RecoverWorkflow(root, bad, &state.WorkflowState{}) }},
-		"lock":         {"validate workflow ID", func() error { _, err := state.AcquireLock(root, bad, time.Second); return err }},
-	}
-	for name, check := range checks {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if err := check.check(); err == nil || !strings.HasPrefix(err.Error(), check.prefix) || !strings.Contains(err.Error(), "invalid workflow ID") {
-				t.Errorf("error = %v", err)
-			}
-		})
 	}
 }
 
@@ -203,21 +166,6 @@ func TestPageConstraintMigration(t *testing.T) {
 	var got state.PageConstraintSignal
 	if err := state.ReadFileJSON(filepath.Join(dir, "telegram_3a111.json"), &got); err != nil || got.Classification != "new" {
 		t.Fatalf("signal = %+v, %v", got, err)
-	}
-}
-
-func TestListActiveSkipsInvalid(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	m := state.NewManager(state.ManagerConfig{StateDir: root})
-	for _, name := range []string{"good", "bad name"} {
-		if err := os.MkdirAll(filepath.Join(root, "workflows", name), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ids, err := m.ListActive()
-	if err != nil || len(ids) != 1 || ids[0] != "good" {
-		t.Fatalf("ids = %v, error = %v", ids, err)
 	}
 }
 
@@ -248,14 +196,6 @@ func TestMigrationBothExist(t *testing.T) { //nolint:paralleltest // captures gl
 	previous := slog.Default()
 	slog.SetDefault(slog.New(h))
 	defer slog.SetDefault(previous)
-	dir := filepath.Join(root, "workflows", "invalid name")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	manager := state.NewManager(state.ManagerConfig{StateDir: root})
-	if _, err := manager.ListActive(); err != nil {
-		t.Fatal(err)
-	}
 	for range 2 {
 		var migrator state.SessionPathMigrator
 		for range 2 {
@@ -279,17 +219,10 @@ func checkMigrationWarnings(t *testing.T, h *migrationLog) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	count := 0
-	invalidCount := 0
 	for _, msg := range h.messages {
-		if msg == "skipping invalid workflow directory" {
-			invalidCount++
-		}
 		if msg == "legacy session path retained" {
 			count++
 		}
-	}
-	if invalidCount < 1 {
-		t.Errorf("invalid directory warnings = %d, want at least 1", invalidCount)
 	}
 	if count != 4 {
 		t.Errorf("migration warnings = %d, want 4", count)
