@@ -134,7 +134,7 @@ func TestHITLManager_PreToolHook_Approve(t *testing.T) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		return len(m.pending) > 0 && len(api.getSentButtons()) > 0
-	}, 1*time.Second, 10*time.Millisecond)
+	}, 10*time.Second, 10*time.Millisecond)
 
 	// Extract reqID from sent buttons
 	sentButtons := api.getSentButtons()
@@ -185,7 +185,7 @@ func TestHITLManager_PreToolHook_Reject(t *testing.T) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		return len(m.pending) > 0 && len(api.getSentButtons()) > 0
-	}, 1*time.Second, 10*time.Millisecond)
+	}, 10*time.Second, 10*time.Millisecond)
 
 	// Extract reqID from sent buttons
 	sentButtons := api.getSentButtons()
@@ -342,7 +342,7 @@ func TestHITLManager_Persistence(t *testing.T) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		return m.pending[reqID3] != nil && m.pending[reqID3].live
-	}, 1*time.Second, 10*time.Millisecond)
+	}, 10*time.Second, 10*time.Millisecond)
 
 	if len(api.sentMessages) > 0 {
 		t.Errorf("sent messages for pending request, expected 0")

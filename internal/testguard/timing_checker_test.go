@@ -27,13 +27,28 @@ func TestCheckTiming(t *testing.T) {
 		{"ticker", "time.NewTicker(short)", unmarkedProblem, 1},
 		{"after func", "time.AfterFunc(short, func(){})", unmarkedProblem, 1},
 		{"timeout", "context.WithTimeout(context.Background(), short)", unmarkedProblem, 1},
+		{"eventually short", "assert.Eventually(t, f, 9*time.Second, time.Second)", unmarkedProblem, 1},
+		{"eventually boundary", "assert.Eventually(t, f, 10*time.Second, time.Second)", "", 0},
+		{"eventually short tick", "assert.Eventually(t, f, 10*time.Second, time.Millisecond)", "", 0},
+		{"never", "assert.Never(t, f, time.Second, time.Millisecond)", "", 0},
+		{"never with t", "require.NeverWithT(t, f, time.Second, time.Millisecond)", "", 0},
+		{"eventually with t", "assert.EventuallyWithT(t, f, time.Second, time.Millisecond)", unmarkedProblem, 1},
+		{"require eventually", "require.Eventually(t, f, time.Second, time.Millisecond)", unmarkedProblem, 1},
+		{"eventually marked", "assert.Eventually(t, f, time.Second, time.Millisecond) //timing:ok reason", "", 1},
+		{"eventually stale", "assert.Eventually(t, f, 10*time.Second, time.Millisecond) //timing:ok old", "stale marker", 1},
+		{"assert method", "a := assert.New(t); a.Eventually(f, short, time.Millisecond)", unmarkedProblem, 1},
+		{"require method", "a := require.New(t); a.EventuallyWithT(f, short, time.Millisecond)", unmarkedProblem, 1},
+		{"direct method", "assert.New(t).Eventually(f, short, time.Millisecond)", unmarkedProblem, 1},
+		{"shadowing local tick", "assert := assert.New(t); assert.Eventually(f, 10*time.Second, time.Millisecond)", "", 0},
+		{"shadowing local short", "assert := assert.New(t); assert.Eventually(f, short, 10*time.Second)", unmarkedProblem, 1},
+		{"aliased import", "check.Eventually(t, f, short, time.Millisecond)", unmarkedProblem, 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			writeFixture(t, root, "constants.go", "package fixture\nimport \"time\"\nconst short = 50*time.Millisecond\n")
-			writeFixture(t, root, "example_test.go", "package fixture\nimport (\"time\"; \"context\")\nfunc f() { "+tc.source+"\n}\n")
+			writeFixture(t, root, "example_test.go", "package fixture\nimport (\"time\"; \"context\"; \"github.com/stretchr/testify/assert\"; \"github.com/stretchr/testify/require\"; check \"github.com/stretchr/testify/assert\")\nfunc f() { "+tc.source+"\n}\n")
 			got, err := checkTiming(root)
 			if err != nil {
 				t.Fatal(err)

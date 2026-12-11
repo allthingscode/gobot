@@ -326,7 +326,7 @@ func TestBot_Run_DispatchesMessages(t *testing.T) {
 		// Wait for messages to be processed.
 		assert.Eventually(t, func() bool {
 			return len(handler.getCalls()) >= 2
-		}, 1*time.Second, 10*time.Millisecond)
+		}, 10*time.Second, 10*time.Millisecond)
 		close(api.updates)
 		cancel()
 	}()
@@ -359,7 +359,7 @@ func TestBot_Run_NoReplyForEmptyResponse(t *testing.T) {
 	go func() {
 		assert.Eventually(t, func() bool {
 			return len(handler.getCalls()) >= 1
-		}, 1*time.Second, 10*time.Millisecond)
+		}, 10*time.Second, 10*time.Millisecond)
 		close(api.updates)
 		cancel()
 	}()
@@ -388,7 +388,7 @@ func TestBot_Run_HandlerErrorDoesNotStop(t *testing.T) {
 		// Wait for goroutines to potentially complete.
 		assert.Eventually(t, func() bool {
 			return len(api.getSent()) >= 2
-		}, 1*time.Second, 10*time.Millisecond)
+		}, 10*time.Second, 10*time.Millisecond)
 		close(api.updates)
 		cancel()
 	}()
@@ -474,7 +474,7 @@ func TestBot_Run_ThreadAwareSessionKey(t *testing.T) {
 	go func() {
 		assert.Eventually(t, func() bool {
 			return len(handler.getCalls()) >= 1
-		}, 1*time.Second, 10*time.Millisecond)
+		}, 10*time.Second, 10*time.Millisecond)
 		close(api.updates)
 		cancel()
 	}()
@@ -591,7 +591,7 @@ func TestBot_CallbackLeakPrevention(t *testing.T) {
 	// Wait a brief moment for goroutines to drain and verify no leaks
 	assert.Eventually(t, func() bool {
 		return runtime.NumGoroutine() <= initialGoroutines+2
-	}, 2*time.Second, 10*time.Millisecond)
+	}, 10*time.Second, 10*time.Millisecond)
 
 	// Unblock to avoid polluting other tests
 	close(handler.block)
@@ -612,7 +612,7 @@ func TestBot_Run_DropsInvalidMessages(t *testing.T) {
 	go func() {
 		assert.Eventually(t, func() bool {
 			return len(handler.getCalls()) >= 1
-		}, 1*time.Second, 10*time.Millisecond)
+		}, 10*time.Second, 10*time.Millisecond)
 		close(api.updates)
 		cancel()
 	}()
