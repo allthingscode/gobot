@@ -106,6 +106,14 @@ func SetupLogging(cfg *config.Config, hub *dashboard.Hub) io.Closer {
 	return writer
 }
 
+// restoreLogging reinstates the previous default logger before closing the log writer,
+// so a log call made after RunAgent returns (for example by a consolidation worker kept
+// alive by a drain timeout) reaches the restored default rather than the closed writer.
+func restoreLogging(previous *slog.Logger, writer io.Closer) {
+	slog.SetDefault(previous)
+	_ = writer.Close()
+}
+
 // LogBootMemory emits a single DEBUG record with the process memory footprint at
 // boot (R-013 / C-330). It is silent at the default INFO level and adds no hot-path
 // cost - ReadMemSnapshot is called exactly once. The logger is passed explicitly so
