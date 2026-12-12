@@ -51,8 +51,12 @@ func RunAgent(ctx context.Context, cfg *config.Config) error {
 		defer hub.Close()
 	}
 
+	previousLogger := slog.Default()
 	logWriter := SetupLogging(cfg, hub)
-	defer func() { _ = logWriter.Close() }()
+	defer func() {
+		slog.SetDefault(previousLogger)
+		_ = logWriter.Close()
+	}()
 	LogBootMemory(slog.Default())
 	runPreFlightDiagnostics(cfg)
 

@@ -65,7 +65,11 @@ func doctorTestCfg(t *testing.T) *config.Config {
 // from, so eviction runs before TempDir's RemoveAll (t.Cleanup is LIFO).
 func registerCheckpointCleanup(t *testing.T, cfg *config.Config) {
 	t.Helper()
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 }
 
 // writeTokenJSON writes a minimal token file with the given expiry and optional refresh token to dir/filename.

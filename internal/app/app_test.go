@@ -51,7 +51,7 @@ func TestSetupLogging_AnyAllSinks(t *testing.T) {
 					defer hub.Close()
 					sub, _ = hub.Subscribe()
 				}
-				SetupLogging(cfg, hub)
+				closeTestLog(t, SetupLogging(cfg, hub))
 				slog.Default().WithGroup("request").With("bound", []string{"token=bound-marker"}).LogAttrs(context.Background(), slog.LevelInfo,
 					"diagnostic", logattr.Err(fmt.Errorf("request failed: %w", errors.New("token=error-marker"))),
 					slog.Any("args", []string{"first", "token=args-marker", "last"}),
@@ -87,19 +87,13 @@ func TestSetupLogging(t *testing.T) {
 	oldLogger := slog.Default()
 	defer slog.SetDefault(oldLogger)
 
-	tempDir, err := os.MkdirTemp("", "gobot-log-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer func() {
-		_ = os.RemoveAll(tempDir) // ignore error as file may be locked
-	}()
+	tempDir := t.TempDir()
 
 	cfg := &config.Config{}
 	cfg.Runtime.StorageRoot = tempDir
 
 	// Case 1: Text format
-	SetupLogging(cfg, nil)
+	closeTestLog(t, SetupLogging(cfg, nil))
 	slog.Info("test text log message")
 
 	logFile := filepath.Join(tempDir, "logs", "gobot.log")
@@ -114,7 +108,7 @@ func TestSetupLogging(t *testing.T) {
 
 	// Case 2: JSON format
 	cfg.Logging.Format = "json"
-	SetupLogging(cfg, nil)
+	closeTestLog(t, SetupLogging(cfg, nil))
 	slog.Info("test json log message")
 
 	content, _ = os.ReadFile(logFile)
@@ -131,7 +125,7 @@ func TestSetupLogging_RedactsDurableLogsWithoutHub(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Runtime.StorageRoot = tempLogRoot(t)
 
-	SetupLogging(cfg, nil)
+	closeTestLog(t, SetupLogging(cfg, nil))
 	slog.Info("gateway saw bearer sk-abcdefghij1234567890",
 		"text", "https://api.example/send?token=deadbeefdeadbeef1234",
 		"api_key", "stored-secret-value")
@@ -156,7 +150,7 @@ func TestSetupLogging_RedactsDurableLogsAndHubEntriesWithHub(t *testing.T) {
 	t.Cleanup(hub.Close)
 	sub, _ := hub.Subscribe()
 
-	SetupLogging(cfg, hub)
+	closeTestLog(t, SetupLogging(cfg, hub))
 	slog.Info("gateway saw bearer sk-abcdefghij1234567890",
 		"text", "https://api.example/send?token=deadbeefdeadbeef1234",
 		"api_key", "stored-secret-value")
@@ -192,6 +186,37 @@ func TestSetupLogging_RedactsDurableLogsAndHubEntriesWithHub(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // replaces the global slog default
+func TestClosedLoggingWriterDoesNotRecreateFile(t *testing.T) {
+	oldLogger := slog.Default()
+	defer slog.SetDefault(oldLogger)
+	root := filepath.Join(t.TempDir(), "storage")
+	cfg := &config.Config{}
+	cfg.Runtime.StorageRoot = root
+	closer := SetupLogging(cfg, nil)
+	logger := slog.Default()
+	logger.Info("before close")
+	if err := closer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	logger.Info("after close")
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("closed log writer recreated root: %v", err)
+	}
+}
+
+func closeTestLog(t *testing.T, closer io.Closer) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := closer.Close(); err != nil {
+			t.Errorf("close log writer: %v", err)
+		}
+	})
+}
+
 func readLogFile(t *testing.T, cfg *config.Config) string {
 	t.Helper()
 	content, err := os.ReadFile(cfg.LogPath("gobot.log"))
@@ -203,14 +228,7 @@ func readLogFile(t *testing.T, cfg *config.Config) string {
 
 func tempLogRoot(t *testing.T) string {
 	t.Helper()
-	tempDir, err := os.MkdirTemp("", "gobot-redacted-log-test-*")
-	if err != nil {
-		t.Fatalf("create temp log root: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = os.RemoveAll(tempDir) // Windows may keep lumberjack's file handle briefly.
-	})
-	return tempDir
+	return t.TempDir()
 }
 
 func assertNoLogLeaks(t *testing.T, content string, leaks ...string) {
@@ -228,7 +246,11 @@ func assertNoLogLeaks(t *testing.T, content string, leaks ...string) {
 func TestValidateRunPrerequisites(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Runtime.StorageRoot = t.TempDir()
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 
 	// Case 1: Telegram disabled, no token needed
 	cfg.Channels.Telegram.Enabled = false
@@ -322,7 +344,11 @@ func TestRunAgentLoop(t *testing.T) {
 
 	cfg := &config.Config{}
 	cfg.Runtime.StorageRoot = t.TempDir()
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 	stack := &AgentStack{Runner: &AgentRunner{}}
 
 	if err := runAgentLoop(ctx, cfg, stack, nil, nil, nil, nil, time.Now()); err != nil {
@@ -428,7 +454,11 @@ func testTelegramStartupCase(t *testing.T, tc telegramStartupCase) {
 	t.Helper()
 	cfg := &config.Config{}
 	cfg.Runtime.StorageRoot = t.TempDir()
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 	cfg.Channels.Telegram.Enabled = tc.enabled
 	cfg.Channels.Telegram.Token = "synthetic-invalid-secret"
 	if tc.enabled {
@@ -614,7 +644,11 @@ func testCanceledGatewayStartup(t *testing.T, existing bool) {
 	cfg.Gateway.Enabled = true
 	cfg.Gateway.Host = net.IPv4(127, 0, 0, 1).String()
 	cfg.Gateway.Port = 0
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 	path := startupMarkerPath(cfg.StorageRoot())
 	if existing {
 		if err := writeStartupMarker(cfg.StorageRoot(), startupMarker{Version: startupMarkerVersion, ReadyAt: time.Now().Add(-time.Hour)}); err != nil {

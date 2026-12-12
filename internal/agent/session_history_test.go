@@ -366,7 +366,11 @@ func TestDispatchCorruptSQLiteHistoryPreserved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(dir) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(dir); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 	ctx := context.Background()
 	key := t.Name()
 	if err := store.CreateThread(ctx, key, "original-model", map[string]any{"distinctive": "retain me"}); err != nil {

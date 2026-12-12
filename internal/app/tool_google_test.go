@@ -409,7 +409,11 @@ func TestGoogleSearchPipelineBoundary(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(dir) })
+				t.Cleanup(func() {
+					if err := agentctx.EvictCheckpointManagerForTest(dir); err != nil {
+						t.Errorf("evict checkpoint manager: %v", err)
+					}
+				})
 				prov := &googleSearchProvider{}
 				runner := NewAgentRunner(prov, "offline", "", &config.Config{})
 				runner.SetTools([]Tool{failingSearchTool(traced, redirect, errors.New("offline"))})
@@ -423,7 +427,9 @@ func TestGoogleSearchPipelineBoundary(t *testing.T) {
 				}
 				assertGoogleSearchToolMessage(t, prov.requests[1].Messages)
 				// Close and reopen the real SQLite store to prove durability.
-				agentctx.EvictCheckpointManagerForTest(dir)
+				if err := agentctx.EvictCheckpointManagerForTest(dir); err != nil {
+					t.Errorf("evict checkpoint manager: %v", err)
+				}
 				reopened, err := agentctx.GetCheckpointManager(dir)
 				if err != nil {
 					t.Fatal(err)

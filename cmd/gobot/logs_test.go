@@ -100,11 +100,7 @@ func runLogsCmd(t *testing.T, args []string) string {
 
 func setupLogsTest(t *testing.T) (homeDir, logsDir string) {
 	t.Helper()
-	homeDir, err := os.MkdirTemp("", "gobot-test-logs-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(homeDir) })
+	homeDir = t.TempDir()
 
 	origHome := os.Getenv("GOBOT_HOME")
 	os.Setenv("GOBOT_HOME", homeDir)
@@ -152,8 +148,7 @@ func createTestLogs(t *testing.T, logsDir string) {
 }
 
 func TestLogsCommand_StorageRootOverride(t *testing.T) { //nolint:paralleltest // uses global state // modifies global env
-	homeDir, _ := os.MkdirTemp("", "gobot-test-logs-override-*")
-	defer os.RemoveAll(homeDir)
+	homeDir := t.TempDir()
 
 	origHome := os.Getenv("GOBOT_HOME")
 	os.Setenv("GOBOT_HOME", homeDir)

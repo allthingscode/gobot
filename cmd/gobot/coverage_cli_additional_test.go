@@ -223,7 +223,11 @@ func TestCmdCheckpointsListsMultipleResumableSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCheckpointManager: %v", err)
 	}
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(tempDir) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(tempDir); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 
 	saveCheckpointFixture(t, manager, "thread-alpha", "gemini-3-flash", 2, []string{"alpha prompt", "alpha reply"})
 	saveCheckpointFixture(t, manager, "thread-beta", "gemini-3-pro", 7, []string{"beta prompt", "beta reply"})
@@ -256,7 +260,11 @@ func TestCmdResumePrintsTruncatedTailPreview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCheckpointManager: %v", err)
 	}
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(tempDir) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(tempDir); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 
 	messages := []string{
 		"message-01 outside preview",

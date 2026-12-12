@@ -66,6 +66,8 @@ func TestLiveProbesList_Coverage(t *testing.T) {
 }
 
 func TestRunAgent_InitSequence_Coverage(t *testing.T) {
+	previousLogger := slog.Default()
+	defer slog.SetDefault(previousLogger)
 	tmpDir := t.TempDir()
 	cfg := &config.Config{}
 	cfg.Runtime.StorageRoot = tmpDir
@@ -75,9 +77,7 @@ func TestRunAgent_InitSequence_Coverage(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Use a mock log path to avoid locking gobot.log in the temp dir if possible,
-	// or just accept that cleanup might fail on Windows.
-	SetupLogging(cfg, nil)
+	closeTestLog(t, SetupLogging(cfg, nil))
 	_, _ = SetupOTel(ctx, cfg)
 }
 
