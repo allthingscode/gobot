@@ -416,12 +416,19 @@ func sqliteCompactionFixture(t *testing.T) (*compactionStore, *SessionManager) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var wrapped *compactionStore
+	t.Cleanup(func() {
+		if wrapped != nil {
+			wrapped.cleanupFixture(t)
+		} else if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove fixture: %v", err)
+		}
+	})
 	store, err := agentctx.GetCheckpointManager(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped := &compactionStore{CheckpointStore: store, fixtureDir: dir}
-	t.Cleanup(func() { wrapped.cleanupFixture(t) })
+	wrapped = &compactionStore{CheckpointStore: store, fixtureDir: dir}
 	seedCompactionSession(t, store, t.Name())
 	mgr := NewSessionManager(&compactionRunner{}, wrapped, "mock")
 	mgr.SetTokenBudget(30)
@@ -433,7 +440,9 @@ func (s *compactionStore) cleanupFixture(t *testing.T) {
 	if s.keepFixture {
 		return
 	}
-	agentctx.EvictCheckpointManagerForTest(s.fixtureDir)
+	if err := agentctx.EvictCheckpointManagerForTest(s.fixtureDir); err != nil {
+		t.Errorf("close fixture: %v", err)
+	}
 	if err := os.RemoveAll(s.fixtureDir); err != nil {
 		t.Errorf("remove fixture: %v", err)
 	}

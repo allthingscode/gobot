@@ -341,7 +341,11 @@ func TestCalendarApprovalCannotBeReused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(dbDir) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(dbDir); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 	api := &calendarApprovalAPI{requests: make(chan calendarApprovalRequest, 4)}
 	hitl := agent.NewHITLManager(api, store, nil)
 	seen := make(map[string]bool)
@@ -689,11 +693,7 @@ func TestHITLInitialization(t *testing.T) {
 
 func TestHITLPolicyFailClosed(t *testing.T) {
 	t.Parallel()
-	tempDir, err := os.MkdirTemp("", "hitl-policy-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
+	tempDir := t.TempDir()
 
 	policyPath := filepath.Join(tempDir, "policy.yaml")
 	policyContent := `
@@ -719,7 +719,7 @@ rules:
 
 	// Verify that policy-required HITL fails closed for non-Telegram sessions
 	ctx := context.Background()
-	_, err = hooks.RunPreTool(ctx, "cli:user", "secret_tool", nil)
+	_, err := hooks.RunPreTool(ctx, "cli:user", "secret_tool", nil)
 
 	if err == nil {
 		t.Error("expected error (fail-closed) for policy-required HITL on CLI session, but got nil")
@@ -730,11 +730,7 @@ rules:
 
 func TestHITLCronAutoApprove(t *testing.T) {
 	t.Parallel()
-	tempDir, err := os.MkdirTemp("", "hitl-cron-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
+	tempDir := t.TempDir()
 
 	policyPath := filepath.Join(tempDir, "policy.yaml")
 	policyContent := `

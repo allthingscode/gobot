@@ -4,29 +4,27 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/allthingscode/gobot/internal/config"
+	agentctx "github.com/allthingscode/gobot/internal/context"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAutoInit(t *testing.T) {
 	// Create a temporary directory for GOBOT_STORAGE
-	tmpDir, err := os.MkdirTemp("", "gobot-test-*")
-	require.NoError(t, err)
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	// Set GOBOT_STORAGE to the temp dir
 	t.Setenv("GOBOT_STORAGE", tmpDir)
 
 	// Ensure GOBOT_HOME is also set to a temp dir to avoid messing with real config
-	tmpHome, err := os.MkdirTemp("", "gobot-home-*")
-	require.NoError(t, err)
-	defer os.RemoveAll(tmpHome)
+	tmpHome := t.TempDir()
 	t.Setenv("GOBOT_HOME", tmpHome)
 
 	cfg, err := config.Load()
@@ -53,15 +51,16 @@ func TestAutoInit(t *testing.T) {
 
 func TestCmdRunAutoInit(t *testing.T) {
 	// Setup temp home and storage
-	tmpDir, err := os.MkdirTemp("", "gobot-run-autoinit-*")
-	require.NoError(t, err)
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(tmpDir); err != nil {
+			t.Errorf("close checkpoint manager: %v", err)
+		}
+	})
 
 	t.Setenv("GOBOT_STORAGE", tmpDir)
 
-	tmpHome, err := os.MkdirTemp("", "gobot-home-run-autoinit-*")
-	require.NoError(t, err)
-	defer os.RemoveAll(tmpHome)
+	tmpHome := t.TempDir()
 	t.Setenv("GOBOT_HOME", tmpHome)
 
 	// We want to verify that running 'gobot run' initializes the workspace.
@@ -69,12 +68,15 @@ func TestCmdRunAutoInit(t *testing.T) {
 	// but we expect it to fail early anyway because of missing config/keys.
 
 	cmd := cmdRun()
+	oldLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Cancel immediately
 
 	// Run the command. It might return an error because the context is canceled,
 	// but we care about the side effect (workspace initialization).
 	_ = cmd.ExecuteContext(ctx)
+	slog.SetDefault(oldLogger)
 
 	// Verify that the workspace directories were created
 	cfg, err := config.Load()

@@ -3,7 +3,6 @@ package vector
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -199,11 +198,7 @@ func TestMergeResults(t *testing.T) {
 
 func TestHybridSearch(t *testing.T) {
 	t.Parallel()
-	tmpDir, err := os.MkdirTemp("", "hybrid-test-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	dbPath := filepath.Join(tmpDir, "vectors.db")
 	store, err := NewStore(dbPath)
@@ -313,11 +308,7 @@ func abs(x float64) float64 {
 
 func TestHybridSearch_Isolation(t *testing.T) {
 	t.Parallel()
-	tmpDir, err := os.MkdirTemp("", "hybrid-isolation-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	dbPath := filepath.Join(tmpDir, "vectors.db")
 	store, err := NewStore(dbPath)

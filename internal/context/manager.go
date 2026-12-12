@@ -69,13 +69,17 @@ func ResetCheckpointManagerInstancesForTest() {
 // this one path, so tests that each use a unique temp StorageRoot can release
 // their own handle without disturbing others' — safe under t.Parallel. Used only
 // for testing.
-func EvictCheckpointManagerForTest(dbDir string) {
+func EvictCheckpointManagerForTest(dbDir string) error {
 	cmMu.Lock()
 	defer cmMu.Unlock()
 	if mgr, ok := cmInstances[dbDir]; ok {
-		_ = mgr.db.Close()
+		err := mgr.db.Close()
 		delete(cmInstances, dbDir)
+		if err != nil {
+			return fmt.Errorf("close checkpoint db %s: %w", dbDir, err)
+		}
 	}
+	return nil
 }
 
 // CachedCheckpointManagerCountForTest reports how many checkpoint-manager handles

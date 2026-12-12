@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/allthingscode/gobot/internal/config"
+	agentctx "github.com/allthingscode/gobot/internal/context"
 	"github.com/allthingscode/gobot/internal/doctor"
 )
 
@@ -229,15 +230,13 @@ func TestQuickstartCmd_MalformedConfig_PrintsActionableHint(t *testing.T) {
 
 func TestQuickstartCmd_FullWiring_NonInteractive_ReportsRemaining(t *testing.T) {
 	neutralizeSecretEnv(t)
-	// realReadiness -> doctor.GetResults opens the checkpoint sqlite DB, whose handle
-	// outlives the test on Windows; use os.MkdirTemp + best-effort cleanup (like
-	// TestCmdRunAutoInit) so a locked checkpoints.db does not fail the test.
-	home, err := os.MkdirTemp("", "gobot-qs-home-*")
-	require.NoError(t, err)
-	defer func() { _ = os.RemoveAll(home) }()
-	storage, err := os.MkdirTemp("", "gobot-qs-storage-*")
-	require.NoError(t, err)
-	defer func() { _ = os.RemoveAll(storage) }()
+	home := t.TempDir()
+	storage := t.TempDir()
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(storage); err != nil {
+			t.Errorf("close checkpoint manager: %v", err)
+		}
+	})
 	t.Setenv("GOBOT_HOME", home)
 	t.Setenv("GOBOT_STORAGE", storage)
 
@@ -249,7 +248,7 @@ func TestQuickstartCmd_FullWiring_NonInteractive_ReportsRemaining(t *testing.T) 
 	cmd.SetArgs([]string{"--non-interactive"})
 
 	// No provider key supplied -> readiness must report at least one remaining step.
-	err = cmd.Execute()
+	err := cmd.Execute()
 	require.Error(t, err)
 	assert.Contains(t, out.String(), "remaining")
 }

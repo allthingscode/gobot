@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -105,16 +106,20 @@ func TestDispatchHandler_Functional(t *testing.T) {
 
 //nolint:paralleltest // mutates global logger and writes to temp log path
 func TestSetupLogging_Minimal(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("skipping file logging test on Windows due to file lock")
-	}
+	previousLogger := slog.Default()
+	defer slog.SetDefault(previousLogger)
 	tempDir := t.TempDir()
 	cfg := &config.Config{}
 	cfg.Runtime.StorageRoot = tempDir
 	cfg.Logging.Level = "DEBUG"
 	cfg.Logging.Format = "json"
 
-	app.SetupLogging(cfg, nil)
+	closer := app.SetupLogging(cfg, nil)
+	t.Cleanup(func() {
+		if err := closer.Close(); err != nil {
+			t.Errorf("close log writer: %v", err)
+		}
+	})
 }
 
 func TestRecoverWithStack_Coverage(t *testing.T) {

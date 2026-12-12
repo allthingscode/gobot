@@ -127,7 +127,11 @@ func TestSSEOccupiedPortStopsStartup(t *testing.T) {
 	}
 	defer func() { _ = occupied.Close() }()
 	cfg := &config.Config{Runtime: config.RuntimeConfig{StorageRoot: t.TempDir()}}
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot()); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 	cfg.Gateway.WebAddr = occupied.Addr().String()
 	hub := dashboard.NewHub(10)
 	defer hub.Close()

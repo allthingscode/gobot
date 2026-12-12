@@ -16,10 +16,7 @@ import (
 
 func setupTestHome(t *testing.T) string {
 	t.Helper()
-	tempDir, err := os.MkdirTemp("", "gobot-test-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
+	tempDir := t.TempDir()
 
 	// Normalize path to avoid short name issues on Windows.
 	if absDir, err := filepath.Abs(tempDir); err == nil {
@@ -35,7 +32,9 @@ func setupTestHome(t *testing.T) string {
 	t.Setenv("GOBOT_ENCRYPTION_KEY_FILE", filepath.Join(tempDir, "encryption.key"))
 
 	t.Cleanup(func() {
-		_ = os.RemoveAll(tempDir)
+		if err := agentctx.EvictCheckpointManagerForTest(tempDir); err != nil {
+			t.Errorf("close checkpoint manager: %v", err)
+		}
 	})
 	return tempDir
 }
@@ -306,7 +305,9 @@ func TestCmdAuthorizeRejectsInvalidPairingOrChatID(t *testing.T) {
 	if !strings.Contains(err.Error(), "not a valid pairing code or numeric chat ID") {
 		t.Fatalf("expected invalid pairing/chat ID error, got %v", err)
 	}
-	agentctx.EvictCheckpointManagerForTest(tempDir)
+	if err := agentctx.EvictCheckpointManagerForTest(tempDir); err != nil {
+		t.Errorf("evict checkpoint manager: %v", err)
+	}
 }
 
 func TestGoogleCommandsWrapConfigLoadErrors(t *testing.T) {

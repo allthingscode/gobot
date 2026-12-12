@@ -91,7 +91,8 @@ jobs:
                 run: go vet -mod=readonly ./internal/... ./cmd/...
 
             -   name: Test
-                run: go test -race -mod=readonly ./internal/... ./cmd/...
+                shell: pwsh
+                run: ./scripts/check_test_temp.ps1
 
     mod-tidy:
         if: github.event_name == 'push' || github.event_name == 'pull_request'

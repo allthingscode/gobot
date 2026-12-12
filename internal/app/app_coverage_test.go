@@ -230,10 +230,12 @@ func TestStartGateway_Shutdown(t *testing.T) {
 }
 
 func TestSetupLogging_Basic(t *testing.T) {
+	previousLogger := slog.Default()
+	defer slog.SetDefault(previousLogger)
 	cfg := &config.Config{}
 	tempDir := t.TempDir()
 	cfg.Runtime.StorageRoot = tempDir
-	SetupLogging(cfg, nil)
+	closeTestLog(t, SetupLogging(cfg, nil))
 }
 
 // --- parseLimit ---
@@ -889,9 +891,11 @@ func testRuntimeJoinsScheduledCompaction(t *testing.T, cron bool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		agentctx.EvictCheckpointManagerForTest(storeRoot)
-		agentctx.EvictCheckpointManagerForTest(cfg.WorkspacePath(""))
-		agentctx.EvictCheckpointManagerForTest(cfg.StorageRoot())
+		for _, dir := range []string{storeRoot, cfg.WorkspacePath(""), cfg.StorageRoot()} {
+			if err := agentctx.EvictCheckpointManagerForTest(dir); err != nil {
+				t.Errorf("evict checkpoint manager %s: %v", dir, err)
+			}
+		}
 	})
 	wrapped := &shutdownCompactionStore{CheckpointStore: store, entered: make(chan struct{}), release: make(chan struct{})}
 	var releaseOnce sync.Once
@@ -979,7 +983,11 @@ func TestJoinSessionCompactionsSharedDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { agentctx.EvictCheckpointManagerForTest(root) })
+	t.Cleanup(func() {
+		if err := agentctx.EvictCheckpointManagerForTest(root); err != nil {
+			t.Errorf("evict checkpoint manager: %v", err)
+		}
+	})
 	cfg := &config.Config{}
 	prov := &mockChatProvider{resp: "enough words for a compaction"}
 	var managers []*agent.SessionManager

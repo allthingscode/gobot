@@ -22,6 +22,38 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
+type ownedLogWriter struct {
+	mu     sync.Mutex
+	writer *lumberjack.Logger
+	closed bool
+}
+
+func (w *ownedLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return 0, os.ErrClosed
+	}
+	n, err := w.writer.Write(p)
+	if err != nil {
+		return n, fmt.Errorf("write log file: %w", err)
+	}
+	return n, nil
+}
+
+func (w *ownedLogWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return nil
+	}
+	w.closed = true
+	if err := w.writer.Close(); err != nil {
+		return fmt.Errorf("close log file: %w", err)
+	}
+	return nil
+}
+
 // SetupLogging initializes the global structured logger based on configuration.
 // The caller must close the returned log writer when logging is finished.
 func SetupLogging(cfg *config.Config, hub *dashboard.Hub) io.Closer {
@@ -57,7 +89,8 @@ func SetupLogging(cfg *config.Config, hub *dashboard.Hub) io.Closer {
 		rotator.Compress = true
 	}
 
-	multi := io.MultiWriter(os.Stderr, rotator)
+	writer := &ownedLogWriter{writer: rotator}
+	multi := io.MultiWriter(os.Stderr, writer)
 
 	var handler slog.Handler = slog.NewTextHandler(multi, opts)
 	if cfg.LogFormat() == "json" {
@@ -70,7 +103,7 @@ func SetupLogging(cfg *config.Config, hub *dashboard.Hub) io.Closer {
 	}
 
 	slog.SetDefault(slog.New(handler))
-	return rotator
+	return writer
 }
 
 // LogBootMemory emits a single DEBUG record with the process memory footprint at

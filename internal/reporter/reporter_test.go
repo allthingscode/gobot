@@ -18,10 +18,16 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	os.Setenv("GOBOT_HOME", tmpDir)
-
-	code := m.Run()
-	os.RemoveAll(tmpDir)
+	code := 1
+	if err := os.Setenv("GOBOT_HOME", tmpDir); err != nil {
+		fmt.Fprintf(os.Stderr, "set temp home: %v\n", err)
+	} else {
+		code = m.Run()
+	}
+	if err := os.RemoveAll(tmpDir); err != nil {
+		fmt.Fprintf(os.Stderr, "remove temp home: %v\n", err)
+		code = 1
+	}
 	os.Exit(code)
 }
 
