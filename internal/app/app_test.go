@@ -706,3 +706,31 @@ func (b *synchronizedStartupBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+//nolint:paralleltest // replaces the global slog default
+func TestRestoreLoggingRoutesLateLogsToPreviousDefault(t *testing.T) {
+	oldLogger := slog.Default()
+	defer slog.SetDefault(oldLogger)
+	var captured bytes.Buffer
+	previous := slog.New(slog.NewTextHandler(&captured, nil))
+	slog.SetDefault(previous)
+	root := filepath.Join(t.TempDir(), "storage")
+	cfg := &config.Config{}
+	cfg.Runtime.StorageRoot = root
+	writer := SetupLogging(cfg, nil)
+	slog.Info("while running")
+	restoreLogging(previous, writer)
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	slog.Info("after shutdown")
+	if !strings.Contains(captured.String(), "after shutdown") {
+		t.Fatalf("late log did not reach the restored default: %q", captured.String())
+	}
+	if strings.Contains(captured.String(), "while running") {
+		t.Fatalf("running log leaked to the previous default: %q", captured.String())
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("late log recreated the closed writer's directory: %v", err)
+	}
+}
