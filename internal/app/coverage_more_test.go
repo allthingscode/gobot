@@ -667,7 +667,6 @@ func TestCronMorningBriefingFailureAndGuardBranches(t *testing.T) {
 
 	called := false
 	cd := &CronDispatcher{
-		shutdownCh: make(chan struct{}),
 		failureEmailHook: func(_ context.Context, p cron.Payload, recipient, body string) {
 			called = true
 			if p.ID != morningBriefingJobID || recipient != coverageRecipient || !strings.Contains(body, "AUTH_EXPIRED") {

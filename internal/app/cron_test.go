@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -472,7 +473,7 @@ func executeRetryFailureScenario(t *testing.T, dispatchErr, guardErr error) (ema
 		},
 	}
 
-	cd.retryMorningBriefing(make(chan struct{}), cron.Payload{
+	cd.retryMorningBriefing(context.Background(), cron.Payload{
 		ID:      "morning_briefing",
 		Message: "test message",
 	}, "user@example.com", []time.Duration{0})
@@ -547,10 +548,87 @@ func TestRetryMorningBriefingFlow(t *testing.T) {
 	}
 }
 
+func TestMorningBriefingDeadlineStillNotifiesAndRetries(t *testing.T) {
+	t.Parallel()
+
+	requestCtx, cancel := context.WithDeadline(context.Background(), time.Time{})
+	defer cancel()
+	if !errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
+		t.Fatal("request context has not expired")
+	}
+	notices := 0
+	dispatched := make(chan struct{}, 1)
+	cd := &CronDispatcher{
+		retryContext: context.Background(),
+		retryDelays:  []time.Duration{0},
+		tmgr:         reporter.NewTemplateManager(""),
+		failureEmailHook: func(ctx context.Context, _ cron.Payload, _, _ string) {
+			if ctx.Err() != nil {
+				t.Error("failure notice context is canceled")
+			}
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("failure notice context has no deadline")
+			}
+			notices++
+		},
+		dispatchHook: func(context.Context, string, string) (string, error) {
+			dispatched <- struct{}{}
+			return "", nil
+		},
+		guardHook: func(string, string) error { return nil },
+	}
+	cd.handleMorningBriefingDispatchFailure(requestCtx, cron.Payload{ID: morningBriefingJobID},
+		"test@example.invalid", "session", context.DeadlineExceeded)
+	cd.stopRetries()
+	if notices != 1 {
+		t.Errorf("failure notices=%d, want 1", notices)
+	}
+	select {
+	case <-dispatched:
+	default:
+		t.Error("retry was not dispatched")
+	}
+}
+
+func TestMorningBriefingFailureDuringShutdownDoesNotNotifyOrRetry(t *testing.T) {
+	t.Parallel()
+
+	serviceCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		name   string
+		ctx    context.Context
+		closed bool
+	}{
+		{name: "service canceled", ctx: serviceCtx},
+		{name: "dispatcher closed", ctx: context.Background(), closed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cd := &CronDispatcher{
+				retryContext: tc.ctx,
+				retryClosed:  tc.closed,
+				retryDelays:  []time.Duration{0},
+				failureEmailHook: func(context.Context, cron.Payload, string, string) {
+					t.Error("failure notice started during shutdown")
+				},
+				dispatchHook: func(context.Context, string, string) (string, error) {
+					t.Error("retry started during shutdown")
+					return "", nil
+				},
+			}
+			cd.handleMorningBriefingDispatchFailure(context.Background(), cron.Payload{ID: morningBriefingJobID},
+				"test@example.invalid", "session", errors.New("dispatch failed"))
+			cd.stopRetries()
+		})
+	}
+}
+
 func TestRetryMorningBriefingShutdownCancelsPendingRetry(t *testing.T) {
 	t.Parallel()
 
-	shutdown := make(chan struct{})
+	ctx, shutdown := context.WithCancel(context.Background())
+	defer shutdown()
 	dispatchCalls := 0
 	failureMails := 0
 	cd := &CronDispatcher{
@@ -564,12 +642,12 @@ func TestRetryMorningBriefingShutdownCancelsPendingRetry(t *testing.T) {
 		guardHook: func(_, _ string) error { return nil },
 		failureEmailHook: func(_ context.Context, _ cron.Payload, _ string, _ string) {
 			failureMails++
-			close(shutdown)
+			shutdown()
 		},
 		tmgr: reporter.NewTemplateManager(""),
 	}
 
-	cd.retryMorningBriefing(shutdown, cron.Payload{
+	cd.retryMorningBriefing(ctx, cron.Payload{
 		ID:      morningBriefingJobID,
 		Message: "test message",
 	}, "user@example.com", []time.Duration{0, time.Hour})
@@ -580,6 +658,126 @@ func TestRetryMorningBriefingShutdownCancelsPendingRetry(t *testing.T) {
 	if failureMails != 1 {
 		t.Fatalf("failureMails=%d want=1", failureMails)
 	}
+}
+
+func TestRetryMorningBriefingShutdownDuringDispatch(t *testing.T) {
+	t.Parallel()
+
+	ctx, shutdown := context.WithCancel(context.Background())
+	defer shutdown()
+	attempts, notices := 0, 0
+	cd := &CronDispatcher{
+		secretsRoot: t.TempDir(),
+		tmgr:        reporter.NewTemplateManager(""),
+		dispatchHook: func(context.Context, string, string) (string, error) {
+			attempts++
+			if attempts == 1 {
+				shutdown()
+			}
+			return "", fmt.Errorf("dispatch ended during shutdown")
+		},
+		failureEmailHook: func(ctx context.Context, _ cron.Payload, _, _ string) {
+			if ctx.Err() == nil {
+				notices++
+			}
+		},
+	}
+	cd.retryMorningBriefing(ctx, cron.Payload{ID: morningBriefingJobID},
+		"test@example.invalid", []time.Duration{0, 0})
+	if attempts != 1 || notices != 0 {
+		t.Fatalf("dispatches=%d, live failure notices after shutdown=%d", attempts, notices)
+	}
+}
+
+func TestRetryMorningBriefingBlockedDispatchCanceled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	entered := make(chan struct{})
+	done := make(chan struct{})
+	cd := &CronDispatcher{
+		secretsRoot: t.TempDir(),
+		dispatchHook: func(ctx context.Context, _, _ string) (string, error) {
+			close(entered)
+			<-ctx.Done()
+			return "", ctx.Err()
+		},
+		failureEmailHook: func(context.Context, cron.Payload, string, string) {
+			t.Error("failure notice started after cancellation")
+		},
+	}
+	go func() {
+		defer close(done)
+		cd.retryMorningBriefing(ctx, cron.Payload{ID: morningBriefingJobID}, "test@example.invalid", []time.Duration{0, 0})
+	}()
+	<-entered
+	cancel()
+	<-done
+}
+
+func TestRetryMorningBriefingShutdownBeforeDelivery(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cd := &CronDispatcher{
+		secretsRoot:  t.TempDir(),
+		dispatchHook: func(context.Context, string, string) (string, error) { return "answer", nil },
+		guardHook:    func(string, string) error { cancel(); return nil },
+		deliveryHook: func(context.Context, cron.Payload, string, string) error {
+			t.Error("delivery started after cancellation")
+			return nil
+		},
+	}
+	cd.retryMorningBriefing(ctx, cron.Payload{ID: morningBriefingJobID}, "test@example.invalid", []time.Duration{0})
+}
+
+func TestRetryMorningBriefingDeliveryDrains(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	cd := &CronDispatcher{
+		retryContext: ctx,
+		secretsRoot:  t.TempDir(),
+		dispatchHook: func(context.Context, string, string) (string, error) { return "answer", nil },
+		guardHook:    func(string, string) error { return nil },
+		deliveryHook: func(ctx context.Context, _ cron.Payload, _, _ string) error {
+			close(entered)
+			<-ctx.Done()
+			close(canceled)
+			<-release
+			return ctx.Err()
+		},
+		failureEmailHook: func(context.Context, cron.Payload, string, string) {
+			t.Error("failure notice started after cancellation")
+		},
+	}
+	var appWG sync.WaitGroup
+	appWG.Add(1)
+	if !cd.startRetry(func(ctx context.Context) {
+		cd.retryMorningBriefing(ctx, cron.Payload{ID: morningBriefingJobID}, "test@example.invalid", []time.Duration{0, 0})
+	}) {
+		t.Fatal("retry was not enrolled")
+	}
+	<-entered
+	cancel()
+	<-canceled
+	if cd.startRetry(func(context.Context) { t.Error("retry started after shutdown") }) {
+		t.Fatal("enrolled retry after shutdown")
+	}
+	drained := make(chan struct{})
+	go func() { defer appWG.Done(); cd.stopRetries() }()
+	go func() { DrainGoroutines(&appWG, time.Hour); close(drained) }()
+	select {
+	case <-drained:
+		t.Fatal("drain finished before delivery completed")
+	default:
+	}
+	close(release)
+	<-drained
 }
 
 func lookupAttemptErr(errs []error, idx int) error {
@@ -620,7 +818,7 @@ func runRetryFlowCase(tc struct {
 		tmgr: reporter.NewTemplateManager(""),
 	}
 
-	cd.retryMorningBriefing(make(chan struct{}), cron.Payload{
+	cd.retryMorningBriefing(context.Background(), cron.Payload{
 		ID:      morningBriefingJobID,
 		Message: "test message",
 	}, "user@example.com", []time.Duration{0, 0})

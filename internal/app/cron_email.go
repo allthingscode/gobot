@@ -89,6 +89,12 @@ func buildCronFailureEmailBody(p cron.Payload, sessionKey string, dispatchErr er
 }
 
 func (cd *CronDispatcher) sendEmailResponse(ctx context.Context, p cron.Payload, recipient, response string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("cron email delivery context: %w", err)
+	}
+	if cd.deliveryHook != nil {
+		return cd.deliveryHook(ctx, p, recipient, response)
+	}
 	svc, err := cd.newEmailService(ctx)
 	if err != nil {
 		return fmt.Errorf("initialize cron email delivery: %w", err)
@@ -106,6 +112,9 @@ func resolveFailureEmailSubject(p cron.Payload) string {
 }
 
 func (cd *CronDispatcher) sendFailureEmail(ctx context.Context, p cron.Payload, recipient, body string) {
+	if ctx.Err() != nil {
+		return
+	}
 	if cd.failureEmailHook != nil {
 		cd.failureEmailHook(ctx, p, recipient, body)
 		return
