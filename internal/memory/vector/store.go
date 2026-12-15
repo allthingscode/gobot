@@ -3,10 +3,12 @@ package vector
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
 
+	"github.com/allthingscode/gobot/internal/state"
 	"github.com/philippgille/chromem-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -19,6 +21,7 @@ type Store struct {
 	db     *chromem.DB
 	dbPath string
 	mu     sync.RWMutex
+	export func(io.Writer) error
 }
 
 // NewStore creates or loads a vector DB from the given path.
@@ -35,17 +38,20 @@ func NewStore(dbPath string) (*Store, error) {
 
 	if _, err := os.Stat(dbPath); err == nil {
 		if err := db.ImportFromFile(dbPath, ""); err != nil {
-			return nil, fmt.Errorf("import vector db: %w", err)
+			return nil, fmt.Errorf("import vector db at %s (if corrupt, remove the cache before rebuilding): %w", dbPath, err)
 		}
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("stat vector db: %w", err)
 	}
+	store.export = func(w io.Writer) error { return db.ExportToWriter(w, true, "") }
 	return store, nil
 }
 
 // Save persists the database to disk using gob encoding and gzip compression.
 func (s *Store) Save() error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := s.db.ExportToFile(s.dbPath, true, ""); err != nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := state.WriteFileAtomicWriter(s.dbPath, 0o600, s.export); err != nil {
 		return fmt.Errorf("export vector db: %w", err)
 	}
 	return nil
