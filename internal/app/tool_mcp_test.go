@@ -549,7 +549,7 @@ func newPipeMCP(t *testing.T) *pipeMCP {
 	stdinR, stdinW := io.Pipe()
 	stdoutR, stdoutW := io.Pipe()
 	srv := &MCPServer{name: "pipe"}
-	srv.attach(nil, stdinW, stdoutR)
+	srv.attach(nil, stdinW, stdoutR, nil)
 	t.Cleanup(func() {
 		_ = srv.stop()
 		_ = stdinR.Close()

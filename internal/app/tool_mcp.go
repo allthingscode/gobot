@@ -27,6 +27,10 @@ import (
 var (
 	mcpHandshakeTimeout = 30 * time.Second
 	mcpDiscoveryTimeout = 60 * time.Second
+	// Windows has a Start-to-Assign window; Unix descendants can escape with setsid.
+	// If gobot dies, Windows closes its job handle and kills the job's tree.
+	setupMCPProcessTreeHook = setupMCPProcessTree
+	stopMCPProcessTreeHook  = (*mcpProcessTree).stop
 )
 
 const mcpMaxTokenSize = 10 * 1024 * 1024 // 10MB buffer for large git/filesystem outputs
@@ -87,6 +91,7 @@ type MCPServer struct {
 	// mu guards the fields below and is only ever held briefly.
 	mu          sync.Mutex
 	cmd         *exec.Cmd
+	tree        *mcpProcessTree
 	stdin       io.WriteCloser
 	stdout      io.ReadCloser
 	stderr      syncBuffer
@@ -146,31 +151,19 @@ func (s *MCPServer) ensureStarted(ctx context.Context) error {
 }
 
 func (s *MCPServer) startProcess(ctx context.Context) error {
-	// The subprocess outlives any single request, so it is not bound to ctx.
-	// #nosec G204
-	//nolint:noctx // lifetime is owned by stop(), not by any request context
-	cmd := exec.Command(s.cfg.Command, s.cfg.Args...)
-	cmd.Env = os.Environ()
-	for k, v := range s.env {
-		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
+	cmd, stdin, stdout, grouped, err := s.startCommand(true)
+	if err != nil && grouped {
+		slog.Warn("mcp: process group setup failed; using direct process kill", "server", s.name, "error", err)
+		cmd, stdin, stdout, _, err = s.startCommand(false)
 	}
-
-	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return fmt.Errorf("mcp %s: stdin pipe: %w", s.name, err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return fmt.Errorf("mcp %s: stdout pipe: %w", s.name, err)
-	}
-	s.stderr.Reset()
-	cmd.Stderr = &s.stderr
-
-	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("mcp start %s: %w", s.name, err)
 	}
-	s.attach(cmd, stdin, stdout)
+	tree, err := setupMCPProcessTreeHook(cmd, grouped)
+	if err != nil {
+		slog.Warn("mcp: process tree setup failed; using direct process kill", "server", s.name, "error", err)
+	}
+	s.attach(cmd, stdin, stdout, tree)
 
 	hctx, cancel := context.WithTimeout(ctx, s.handshakeBound())
 	defer cancel()
@@ -185,11 +178,41 @@ func (s *MCPServer) startProcess(ctx context.Context) error {
 	return nil
 }
 
+func (s *MCPServer) startCommand(useGroup bool) (*exec.Cmd, io.WriteCloser, io.ReadCloser, bool, error) {
+	// The subprocess outlives any single request, so it is not bound to ctx.
+	// #nosec G204
+	//nolint:noctx // lifetime is owned by stop(), not by any request context
+	cmd := exec.Command(s.cfg.Command, s.cfg.Args...)
+	grouped := prepareMCPProcess(cmd, useGroup)
+	cmd.Env = os.Environ()
+	for k, v := range s.env {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
+	}
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, nil, false, fmt.Errorf("stdin pipe: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, nil, nil, false, fmt.Errorf("stdout pipe: %w", err)
+	}
+	s.stderr.Reset()
+	cmd.Stderr = &s.stderr
+
+	if err := cmd.Start(); err != nil {
+		return nil, nil, nil, grouped, fmt.Errorf("start: %w", err)
+	}
+	return cmd, stdin, stdout, grouped, nil
+}
+
 // attach installs a transport generation and launches its single reader.
-func (s *MCPServer) attach(cmd *exec.Cmd, stdin io.WriteCloser, stdout io.ReadCloser) {
+func (s *MCPServer) attach(cmd *exec.Cmd, stdin io.WriteCloser, stdout io.ReadCloser, tree *mcpProcessTree) {
 	done := make(chan struct{})
 	s.mu.Lock()
 	s.cmd = cmd
+	s.tree = tree
 	s.stdin = stdin
 	s.stdout = stdout
 	s.pending = make(map[int]chan mcpResult)
@@ -275,15 +298,14 @@ func (s *MCPServer) teardown() {
 	defer s.stopMu.Unlock()
 
 	s.mu.Lock()
-	cmd, stdin, stdout, done := s.cmd, s.stdin, s.stdout, s.readerDone
+	cmd, stdin, stdout, done, tree := s.cmd, s.stdin, s.stdout, s.readerDone, s.tree
 	s.cmd, s.stdin, s.stdout, s.readerDone, s.pending = nil, nil, nil, nil, nil
+	s.tree = nil
 	s.dead = false
 	s.initialized = false
 	s.mu.Unlock()
 
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
+	s.killProcessTree(cmd, tree)
 	if stdin != nil {
 		_ = stdin.Close()
 	}
@@ -296,6 +318,21 @@ func (s *MCPServer) teardown() {
 	if cmd != nil {
 		_ = cmd.Wait()
 	}
+}
+
+// killProcessTree stops the server's job or process group, falling back to the direct child.
+func (s *MCPServer) killProcessTree(cmd *exec.Cmd, tree *mcpProcessTree) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	if tree != nil {
+		err := stopMCPProcessTreeHook(tree, cmd)
+		if err == nil {
+			return
+		}
+		slog.Warn("mcp: process tree stop failed; using direct process kill", "server", s.name, "error", err)
+	}
+	_ = cmd.Process.Kill()
 }
 
 func (s *MCPServer) handshake(ctx context.Context) error {
