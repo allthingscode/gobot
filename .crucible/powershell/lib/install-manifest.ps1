@@ -133,6 +133,8 @@ function Test-FrameworkDevOnlyFile {
         "powershell/tests/printed-commands.tests.ps1",
         # Framework runtime invocation inventory and its reasoned exclusion ledger.
         "powershell/tests/script-invocations.tests.ps1",
+        # Indexes the framework source tree, including entrypoints absent from bundles.
+        "powershell/tests/entry-closure.tests.ps1",
         # Extracts the framework's consuming boundaries for the item 370 audit.
         "powershell/tests/script-diagnostics.tests.ps1",
         # Binds the advice the framework's own tests print, against its scripts. Item 364.
@@ -207,6 +209,8 @@ function Test-FrameworkDevOnlyFile {
         "scripts/test-linux.ps1",
         # Windows process profiling is maintainer tooling, not adopter runtime. Item 201.
         "scripts/profile-tests.ps1",
+        # Regenerates the framework test scheduling table from maintainer logs. Item 446.
+        "scripts/update-test-weights.ps1",
         "powershell/tests/profile-tests.tests.ps1",
         # Provisions WSL tools for the dev-only Linux leg and Go linter.
         "scripts/wsl-bootstrap.sh",
@@ -511,6 +515,57 @@ function Test-NestedCrucibleRuntimePath {
 }
 
 $script:ProvenanceManifestVersion = 1
+# Limit retained provenance entries across framework roots and commits.
+$script:ProvenanceCacheLimit = 64
+if (-not (Test-Path variable:script:ProvenanceCacheUid)) { $script:ProvenanceCacheUid = $null }
+
+function Get-ProvenanceCacheDirectory {
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        return Join-Path ([IO.Path]::GetTempPath()) 'crucible-prov-cache'
+    }
+    $base = $env:XDG_CACHE_HOME
+    if ([string]::IsNullOrEmpty($base) -or -not [IO.Path]::IsPathFullyQualified($base)) {
+        $base = Join-Path $env:HOME '.cache'
+    }
+    return Join-Path $base 'crucible/prov-cache'
+}
+
+function Test-ProvenanceCacheDirectory {
+    param([string]$Path)
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { return $true }
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        if (([int][IO.File]::GetUnixFileMode((Resolve-FilesystemPath -Path $Path)) -band 18) -ne 0) { return $false }
+        if ($null -eq $script:ProvenanceCacheUid) {
+            $uid = & id -u
+            if ($LASTEXITCODE -ne 0 -or "$uid" -notmatch '^\d+$') { return $false }
+            $script:ProvenanceCacheUid = "$uid"
+        }
+        # UnixStat is exposed by newer PowerShell; older versions require stat.
+        $owner = $null
+        if ($null -ne $item.PSObject.Properties['UnixStat']) {
+            $statInfo = $item.UnixStat
+            if ($null -ne $statInfo -and $null -ne $statInfo.PSObject.Properties['UserId']) { $owner = $statInfo.UserId }
+        }
+        if ($null -eq $owner) {
+            $owner = & stat -c '%u' -- $Path 2>$null
+            if ($LASTEXITCODE -ne 0) { $owner = & stat -f '%u' $Path 2>$null }
+            if ($LASTEXITCODE -ne 0) { return $false }
+        }
+        return "$owner" -ceq $script:ProvenanceCacheUid
+    } catch { return $false }
+}
+
+function Initialize-ProvenanceCacheDirectory {
+    param([string]$Path)
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        [void][IO.Directory]::CreateDirectory((Resolve-FilesystemPath -Path $Path))
+    } elseif (-not (Test-Path -LiteralPath $Path)) {
+        [void][IO.Directory]::CreateDirectory((Resolve-FilesystemPath -Path $Path), [IO.UnixFileMode]448)
+    }
+    return Test-ProvenanceCacheDirectory -Path $Path
+}
 
 function Get-ProvenanceManifestPath {
     param([Parameter(Mandatory=$true)][string]$BundleRoot)
@@ -574,22 +629,29 @@ function New-ProvenanceManifest {
         $Manifest = Get-InstallManifest -FrameworkRoot $FrameworkRoot
     }
 
-    # Cache optimization: git commit contents are immutable. We can cache the generated
-    # manifest in the temp directory using a key derived from $FrameworkRoot and $Commit.
-    $normRoot = $FrameworkRoot -replace '\\', '/'
-    $cacheKey = Get-NormalizedSha256 -Content ($normRoot + "|" + $Commit)
-    $cachePath = Join-Path ([System.IO.Path]::GetTempPath()) "crucible-prov-cache-$cacheKey.json"
-
-    if (Test-Path -LiteralPath $cachePath -PathType Leaf) {
-        try {
+    # The install manifest can change independently of the named git commit.
+    # A cache error must not prevent generation of provenance.
+    $cachePath = $null
+    $cacheDir = $null
+    try {
+        $normRoot = $FrameworkRoot -replace '\\', '/'
+        $manifestJson = ConvertTo-Json -InputObject $Manifest -Depth 100 -Compress -ErrorAction Stop
+        $manifestHash = Get-NormalizedSha256 -Content $manifestJson
+        $cacheKey = Get-NormalizedSha256 -Content ($normRoot + "|" + $Commit + "|" + $manifestHash)
+        $cacheDir = Get-ProvenanceCacheDirectory
+        if (-not (Initialize-ProvenanceCacheDirectory -Path $cacheDir)) { throw 'Untrusted provenance cache directory.' }
+        $cachePath = Join-Path $cacheDir "$cacheKey.json"
+        if (Test-Path -LiteralPath $cachePath -PathType Leaf -ErrorAction Stop) {
+            if (-not (Test-ProvenanceCacheDirectory -Path $cacheDir)) { throw 'Untrusted provenance cache directory.' }
             $cachedJson = Get-Content -LiteralPath $cachePath -Raw -Encoding UTF8
             $cachedManifest = $cachedJson | ConvertFrom-Json
             if ($null -ne $cachedManifest -and $cachedManifest.source_commit -eq $Commit) {
                 return $cachedManifest
             }
-        } catch {
-            # Ignore cache read errors and regenerate
         }
+    } catch {
+        # Ignore cache errors and regenerate.
+        $cachePath = $null
     }
 
     $files = [ordered]@{}
@@ -613,11 +675,40 @@ function New-ProvenanceManifest {
         files = [pscustomobject]$files
     }
 
-    try {
-        $json = $prov | ConvertTo-Json -Depth 10
-        [System.IO.File]::WriteAllText((Resolve-FilesystemPath -Path $cachePath), $json, [System.Text.UTF8Encoding]::new($false))
-    } catch {
-        # Ignore cache write errors
+    if ($null -ne $cachePath) {
+        $lock = $null
+        $temporaryPath = $null
+        try {
+            if (-not (Initialize-ProvenanceCacheDirectory -Path $cacheDir)) { throw 'Untrusted provenance cache directory.' }
+            # Writers serialize publication and eviction. If another process holds the lock,
+            # skip this optimization instead of waiting or failing provenance.
+            $lockPath = Join-Path $cacheDir '.lock'
+            $lock = [System.IO.File]::Open((Resolve-FilesystemPath -Path $lockPath), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            $temporaryPath = Join-Path $cacheDir ([guid]::NewGuid().ToString('N') + '.tmp')
+            $json = $prov | ConvertTo-Json -Depth 10
+            if (-not (Test-ProvenanceCacheDirectory -Path $cacheDir)) { throw 'Untrusted provenance cache directory.' }
+            [System.IO.File]::WriteAllText((Resolve-FilesystemPath -Path $temporaryPath), $json, [System.Text.UTF8Encoding]::new($false))
+            if (-not [System.IO.File]::Exists((Resolve-FilesystemPath -Path $cachePath))) {
+                if (-not (Test-ProvenanceCacheDirectory -Path $cacheDir)) { throw 'Untrusted provenance cache directory.' }
+                [System.IO.File]::Move((Resolve-FilesystemPath -Path $temporaryPath), (Resolve-FilesystemPath -Path $cachePath))
+            }
+            if (-not (Test-ProvenanceCacheDirectory -Path $cacheDir)) { throw 'Untrusted provenance cache directory.' }
+            $entries = @(Get-ChildItem -LiteralPath $cacheDir -File -Filter '*.json' -ErrorAction Stop |
+                Where-Object { $_.Name -cmatch '^[0-9a-f]{64}\.json$' } |
+                Sort-Object LastWriteTimeUtc, Name)
+            $excess = $entries.Count - $script:ProvenanceCacheLimit
+            for ($i = 0; $i -lt $excess; $i++) {
+                if (-not (Test-ProvenanceCacheDirectory -Path $cacheDir)) { break }
+                try { [System.IO.File]::Delete((Resolve-FilesystemPath -Path $entries[$i].FullName)) } catch { }
+            }
+        } catch {
+            # Ignore cache write and eviction errors.
+        } finally {
+            if ($null -ne $temporaryPath -and (Test-ProvenanceCacheDirectory -Path $cacheDir)) {
+                try { [System.IO.File]::Delete((Resolve-FilesystemPath -Path $temporaryPath)) } catch { }
+            }
+            if ($null -ne $lock) { $lock.Dispose() }
+        }
     }
 
     return $prov

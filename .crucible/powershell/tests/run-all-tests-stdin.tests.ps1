@@ -54,7 +54,10 @@ exit 0
             $psi.FileName = Get-PwshCommand
             # Deliberately interactive, with stdin redirected but held open until
             # the run ends. Closing this pipe early would mask the original hang.
-            foreach ($arg in @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runnerCopy, '-ThrottleLimit', '2', '-IdleTimeoutSeconds', '5')) {
+            # The idle limit is a hang guard only (item 450 follow-up). 20 s is about 10x the
+            # start-up seen under load (about 1.7 s) and over 10x the quiet 0.8 s longest silence.
+            # The outer wait below must stay above it, so it is 60 s.
+            foreach ($arg in @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runnerCopy, '-ThrottleLimit', '2', '-IdleTimeoutSeconds', '20')) {
                 [void]$psi.ArgumentList.Add($arg)
             }
             if ($mode -eq 'serial') { [void]$psi.ArgumentList.Add('-Serial') }
@@ -71,8 +74,8 @@ exit 0
                 $errTask = $proc.StandardError.ReadToEndAsync()
                 # The inner idle timeout bounds the original prompt hang. The outer
                 # cap and tree kill also bound regressions in timeout handling.
-                $exited = $proc.WaitForExit(20000)
-                Assert-Result -Name 'runner completes within 20s' -Condition $exited -FailureMessage 'Runner hung with an open stdin pipe.'
+                $exited = $proc.WaitForExit(60000)
+                Assert-Result -Name 'runner completes within 60s' -Condition $exited -FailureMessage 'Runner hung with an open stdin pipe.'
                 Assert-Result -Name 'runner releases output pipes' -Condition ($outTask.Wait(1000) -and $errTask.Wait(1000)) -FailureMessage 'Runner left output pipes open.'
                 $output = $outTask.Result + $errTask.Result
                 Assert-Result -Name 'missing argument does not time out' -Condition ($output -notmatch 'TIMEOUT') -FailureMessage $output

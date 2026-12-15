@@ -31,9 +31,9 @@ $PRODUCTION_2TO1_ALLOWLIST = @(
         Reason       = "Generic command runner in diagnostic doctor tool that executes arbitrary user/diagnostic commands and captures combined output."
     },
     @{
-        RelativePath = "powershell/crucible-lib.ps1"
+        RelativePath = "powershell/lib/crucible-core.ps1"
         Pattern      = '(?i)\$output\s*=\s*&\s*\$Command\s*@Arguments\s*2>&1'
-        Reason       = "Generic command execution helper Invoke-Executable that captures output across varied external tools."
+        Reason       = "Generic command execution helper Invoke-NativeCommand that captures output across varied external tools."
     },
     @{
         RelativePath = "powershell/launch-codex-specialist.ps1"

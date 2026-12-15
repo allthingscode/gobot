@@ -130,6 +130,38 @@ __FINISH__
         return $body.Replace('__CLOCK_DIR__', $Directory.Replace("'", "''")).Replace('__WRITE_PROGRESS__', $write).Replace('__FINISH__', $finish)
     }
 
+    $results += Run-Test -Name 'Only a full Windows suite records its duration' -Body {
+        if (-not $IsWindows) { return }
+        $scratchDir = Join-Path $tempRoot 'suite-duration'
+        $psDir = Stage-RunnerScratch -Dir $scratchDir
+        New-Item -ItemType Directory -Path (Join-Path $scratchDir 'scripts') -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $scratchDir 'scripts/test-linux.ps1'), '# framework marker')
+        $runnerCopy = Join-Path $psDir 'run-all-tests.ps1'
+        [IO.File]::WriteAllText((Join-Path $psDir 'tests/pass.tests.ps1'), 'exit 0')
+        $durationFile = Join-Path $scratchDir '.private/windows-suite-seconds.txt'
+        $full = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $runnerCopy -Serial }
+        Assert-Result 'full run succeeds' ($full.ExitCode -eq 0) $full.Output
+        Assert-Result 'full run records a duration' (Test-Path -LiteralPath $durationFile) $full.Output
+        [IO.File]::WriteAllText($durationFile, '1234')
+        $list = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $runnerCopy -List }
+        $shard = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $runnerCopy -Serial -Shard 1 -ShardCount 1 }
+        Assert-Result 'list and shard succeed' ($list.ExitCode -eq 0 -and $shard.ExitCode -eq 0) ($list.Output + $shard.Output)
+        Assert-Result 'partial runs preserve the last full duration' ([IO.File]::ReadAllText($durationFile) -eq '1234') 'duration was overwritten'
+    }
+
+    $results += Run-Test -Name 'Installed runner does not record a Windows suite duration' -Body {
+        if (-not $IsWindows) { return }
+        $adopter = Join-Path $tempRoot 'duration-adopter'
+        $bundle = Join-Path $adopter '.crucible'
+        $psDir = Stage-RunnerScratch -Dir $bundle
+        [IO.File]::WriteAllText((Join-Path $psDir 'tests/pass.tests.ps1'), 'exit 0')
+        $runnerCopy = Join-Path $psDir 'run-all-tests.ps1'
+        $full = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $runnerCopy -Serial }
+        Assert-Result 'installed full run succeeds' ($full.ExitCode -eq 0) $full.Output
+        Assert-Result 'installed full run leaves no private directory' `
+            (-not (Test-Path -LiteralPath (Join-Path $bundle '.private'))) $full.Output
+    }
+
     foreach ($mode in @('parallel', 'serial')) {
         foreach ($value in @('', '2048')) {
             $results += Run-Test -Name "Child inherits JIT setting ($mode, caller='$value')" -Body {
@@ -352,6 +384,7 @@ function Invoke-Wsl($WslArgs) {
     $global:LASTEXITCODE = 3
 }
 $runScript = 'fixture'
+$legClock = [System.Diagnostics.Stopwatch]::StartNew()
 '@
         $fixturePath = Join-Path $tempRoot 'linux-wrapper-fixture.ps1'
         [IO.File]::WriteAllText($fixturePath, ($fixture + "`n" + $bashFunction + "`n" +
@@ -359,6 +392,7 @@ $runScript = 'fixture'
             [Text.UTF8Encoding]::new($false))
         $run = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $fixturePath }
         Assert-Result 'normal output is retained' ($run.Output -match 'ordinary output') $run.Output
+        Assert-Result 'wrapper has no clock error' (-not $run.Output.Contains('null-valued expression')) $run.Output
         $expected = 'Failure log: \\wsl.localhost\Test Distro\tmp\crucible-test-failures-abc.log'
         Assert-Result 'Windows path is printed' ($run.Output.Contains($expected)) $run.Output
         $suiteRun = $run
@@ -1193,6 +1227,117 @@ exit 0
                 }
             }
         }
+    }
+
+    function Invoke-SessionGuardFixture {
+        param([string]$Name, [string]$Mode, [switch]$Writer, [switch]$CreateOnly, [switch]$SerialMarker, [switch]$FixedContent, [switch]$CreateFileOnly)
+
+        $root = Join-Path $tempRoot $Name
+        $psDir = Stage-RunnerScratch -Dir $root
+        $session = Join-Path $root 'custom/session'
+        $configDir = Join-Path $root '.crucible'
+        New-Item -ItemType Directory -Path $configDir -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $configDir 'config.yaml'), "paths:`n  session: custom/session`n")
+        if (-not $CreateOnly) { New-Item -ItemType Directory -Path $session -Force | Out-Null }
+        $testDir = Join-Path $psDir 'tests'
+        [IO.File]::WriteAllText((Join-Path $testDir 'a-clean.tests.ps1'), 'exit 0')
+        [IO.File]::WriteAllText((Join-Path $testDir 'b-clean.tests.ps1'), 'exit 0')
+        if ($Writer) {
+            if ($Mode -eq 'parallel' -and -not $CreateOnly) {
+                foreach ($letter in @('a', 'b')) {
+                    $cleanBody = @'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+[IO.File]::WriteAllText((Join-Path $root '__LETTER__.ready'), 'ready')
+while (-not (Test-Path -LiteralPath (Join-Path $root 'custom/session/evidence.txt'))) {
+    Start-Sleep -Milliseconds 20
+}
+'@
+                    [IO.File]::WriteAllText((Join-Path $testDir "$letter-clean.tests.ps1"), $cleanBody.Replace('__LETTER__', $letter))
+                }
+            }
+            $body = @'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$session = Join-Path $root 'custom/session'
+New-Item -ItemType Directory -Path $session -Force | Out-Null
+[IO.File]::AppendAllText((Join-Path $session 'evidence.txt'), 'x')
+'@
+            if ($FixedContent) { $body = $body.Replace('AppendAllText', 'WriteAllText') }
+            if ($Mode -eq 'parallel' -and -not $CreateOnly) {
+                $body = @'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+while (-not (Test-Path -LiteralPath (Join-Path $root 'a.ready')) -or
+       -not (Test-Path -LiteralPath (Join-Path $root 'b.ready'))) {
+    Start-Sleep -Milliseconds 20
+}
+'@ + "`n" + $body
+            }
+            if ($CreateOnly) {
+                $body = @'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$session = Join-Path $root 'custom/session'
+if (-not (Test-Path -LiteralPath $session)) {
+    New-Item -ItemType Directory -Path $session -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $session 'evidence.txt'), 'x')
+}
+'@
+            }
+            if ($CreateFileOnly) {
+                $body = @'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$file = Join-Path $root 'custom/session/evidence.txt'
+if (-not (Test-Path -LiteralPath $file)) {
+    [IO.File]::WriteAllText($file, 'x')
+}
+'@
+            }
+            if ($SerialMarker) { $body = "# crucible-test: serial - fixture for serial scheduling`n" + $body }
+            [IO.File]::WriteAllText((Join-Path $testDir 'writer.tests.ps1'), $body)
+        }
+        $argsForRunner = @('-NoProfile', '-File', (Join-Path $psDir 'run-all-tests.ps1'), '-ThrottleLimit', '3')
+        if ($Mode -eq 'serial') { $argsForRunner += '-Serial' }
+        if ($Mode -eq 'one') { $argsForRunner[-1] = '1' }
+        return Invoke-ExternalCommand { & (Get-PwshCommand) @argsForRunner }
+    }
+
+    $results += Run-Test -Name 'Session guard leaves a clean fixture quiet' -Body {
+        $run = Invoke-SessionGuardFixture -Name 'session-clean' -Mode 'parallel'
+        Assert-Result 'clean fixture passes quietly' ($run.ExitCode -eq 0 -and $run.Output -notmatch 'Session (tree changed|attribution|change overlapping)') $run.Output
+    }
+
+    foreach ($mode in @('parallel', 'serial', 'one', 'marked')) {
+        $results += Run-Test -Name "Session guard attributes a writer ($mode)" -Body {
+            $run = Invoke-SessionGuardFixture -Name "session-$mode" -Mode $mode -Writer -SerialMarker:($mode -eq 'marked')
+            Assert-Result "session writer is detected and attributed ($mode)" `
+                ($run.ExitCode -ne 0 -and $run.Output -match 'Session tree changed:' -and
+                 $run.Output -match 'added: evidence.txt' -and
+                 $run.Output -match 'Session change overlapping files: [^\r\n]*writer\.tests\.ps1' -and
+                 ($mode -ne 'parallel' -or $run.Output -match 'Session change overlapping files: a-clean\.tests\.ps1, b-clean\.tests\.ps1, writer\.tests\.ps1') -and
+                 @([regex]::Matches($run.Output, 'Session attribution writer: ([^\r\n]+)')).Count -eq 1 -and
+                 $run.Output -match 'Session attribution writer: writer\.tests\.ps1') $run.Output
+        }
+    }
+
+    $results += Run-Test -Name 'Session guard attributes a fixed-content writer in parallel' -Body {
+        $run = Invoke-SessionGuardFixture -Name 'session-fixed' -Mode 'parallel' -Writer -FixedContent
+        Assert-Result 'fixed-content writer is detected and attributed' `
+            ($run.ExitCode -ne 0 -and $run.Output -match 'Session tree changed:' -and
+             $run.Output -match 'Session attribution writer: writer\.tests\.ps1') $run.Output
+    }
+
+    $results += Run-Test -Name 'Session guard catches creation and retains the failure when rerun is clean' -Body {
+        $run = Invoke-SessionGuardFixture -Name 'session-create' -Mode 'parallel' -Writer -CreateOnly
+        Assert-Result 'session creation and nonreproduction are reported' `
+            ($run.ExitCode -ne 0 -and $run.Output -match 'added: \.' -and
+             $run.Output -match 'added: evidence.txt' -and
+             $run.Output -match 'Session change overlapping files: [^\r\n]*writer\.tests\.ps1' -and
+             $run.Output.Contains('Session attribution could not reproduce the change; rerun with -Serial to name the writer.')) $run.Output
+    }
+
+    $results += Run-Test -Name 'Session guard hints serial for a create-if-missing file' -Body {
+        $run = Invoke-SessionGuardFixture -Name 'session-create-file' -Mode 'parallel' -Writer -CreateFileOnly
+        Assert-Result 'create-if-missing writer fails with the serial hint' `
+            ($run.ExitCode -ne 0 -and $run.Output -match 'added: evidence\.txt' -and
+             $run.Output.Contains('Session attribution could not reproduce the change; rerun with -Serial to name the writer.')) $run.Output
     }
 
 } finally {

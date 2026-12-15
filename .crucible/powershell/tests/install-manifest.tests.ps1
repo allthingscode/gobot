@@ -171,6 +171,7 @@ try {
         # after shipping. Add a probe here when a dev-only path would break an adopter.
         $devOnlyProbes = @(
             "powershell/tests/examples-mirror-sync.tests.ps1",
+            "scripts/update-test-weights.ps1",
             # Asserts against the framework repo's own .gitignore; in a bundle $REPO_ROOT is
             # the bundle root, so shipping it fails for every adopter. Item 84.
             "powershell/tests/framework-gitignore.tests.ps1"

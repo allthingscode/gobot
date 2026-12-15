@@ -2,8 +2,8 @@
 
 # Platform resolver helper to handle powershell vs pwsh executable names.
 
-$script:MockPlatformIsWindows = $null
-$script:MockPwshCommandExists = $null
+if (-not (Test-Path variable:script:MockPlatformIsWindows)) { $script:MockPlatformIsWindows = $null }
+if (-not (Test-Path variable:script:MockPwshCommandExists)) { $script:MockPwshCommandExists = $null }
 
 function Test-PlatformIsWindows {
     if ($null -ne $script:MockPlatformIsWindows) {

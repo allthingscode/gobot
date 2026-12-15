@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $framework = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $PSScriptRoot '_harness.ps1')
+. (Join-Path $PSScriptRoot '_session-snapshot.ps1')
 . (Join-Path $framework 'powershell/lib/platform.ps1')
 $results = @()
 
@@ -21,9 +22,8 @@ try {
     [IO.File]::WriteAllText((Join-Path $fixture '.git'), 'fixture')
     Remove-Item -LiteralPath (Join-Path $fixture 'powershell/sync-example-mirror.ps1')
     $test = Join-Path $fixture 'powershell/tests/crucible-refusals.tests.ps1'
-    $run = Invoke-ExternalCommand -SkipHandling Inspect {
-        & (Get-Process -Id $PID).Path -NoProfile -File $test -Kind remaining-command
-    }
+    $run = Invoke-NestedTestFile -Path $test -Arguments @('-Kind', 'remaining-command') `
+        -Cases @('I11 remaining-command: mirror-manifest', 'I11 remaining-command: mirror-catch')
     $results += Run-Test 'Missing checkout script fails' {
         Assert-Result 'missing script fails instead of skipping' `
             ($run.ExitCode -ne 0 -and $run.Output -match 'sync-example-mirror.ps1' -and
@@ -31,20 +31,6 @@ try {
     }
 } finally {
     Remove-Item -LiteralPath $fixture -Recurse -Force
-}
-
-function Get-SessionSnapshot {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return '<missing session>' }
-    $entries = @(Get-ChildItem -LiteralPath $Path -Recurse -Force | Sort-Object FullName)
-    return @($entries | ForEach-Object {
-        $relative = [IO.Path]::GetRelativePath($Path, $_.FullName).Replace('\', '/')
-        if ($_.PSIsContainer) { 'dir ' + $relative }
-        else {
-            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
-            'file ' + $relative + ' ' + $hash
-        }
-    }) -join "`n"
 }
 
 $fixture = New-TestFixtureRoot -NameHint 'item427'
@@ -78,9 +64,16 @@ try {
     $state = '{"tasks":{},"phases":{"implementation":{"marker":"fixture state"}}}' + "`n"
     [IO.File]::WriteAllText((Join-Path $globalDir 'session_state.json'), $state,
         [Text.UTF8Encoding]::new($false))
-    $before = Get-SessionSnapshot $session
+    $before = Get-SessionTreeSnapshot $session
+    $cases = @{
+        'clear-session-state' = @("A bundled copy clears its own adopter's state, not the working directory's", 'An explicit -ProjectRoot names the project to clear')
+        'crucible-gates-handoff' = @('Resolve-CrucibleInputHandoff auto-bootstraps from backlog spec')
+        'project-native-roots' = @('Project owners return native roots: native', 'Native caller validate-config root: native', 'Default roots select the alias CWD project and keep missing spelling')
+        'worktree' = @('Item 405 scratch-only worktree can be cleaned up')
+        'new-handoff' = @('grooming->implementation success')
+    }
     $names = @('clear-session-state', 'crucible-gates-handoff', 'crucible-refusals',
-        'project-native-roots', 'worktree', 'new-handoff', 'validate-backlog', 'project-root')
+        'project-native-roots', 'worktree', 'new-handoff')
     $runs = @{}
     Push-Location $adopter
     try {
@@ -89,12 +82,16 @@ try {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
                 throw "Installed test missing: $path"
             }
-            $runs[$name] = Invoke-NestedTestFile -Path $path
+            if ($name -eq 'crucible-refusals') {
+                $runs[$name] = Invoke-NestedTestFile -Path $path -Arguments @('-Kind', 'remaining-command')
+            } else {
+                $runs[$name] = Invoke-NestedTestFile -Path $path -Cases $cases[$name]
+            }
         }
     } finally {
         Pop-Location
     }
-    $after = Get-SessionSnapshot $session
+    $after = Get-SessionTreeSnapshot $session
     foreach ($name in $names) {
         $run = $runs[$name]
         $skipLines = @($run.Output -split "`r?`n" | Where-Object { $_ -cmatch '^SKIPPED:' })

@@ -64,6 +64,33 @@ function Test-TailReportsSkip {
 }
 
 try {
+    $results += Run-Test -Name 'Nested case selection runs only named cases and restores the environment' -Body {
+        $file = New-SkipSummaryChild -Dir (Join-Path $tempRoot 'selection') -Tail "Write-TestFileSummary -Results `$results"
+        $prior = [Environment]::GetEnvironmentVariable('CRUCIBLE_TEST_CASES')
+        $cmd = Invoke-NestedTestFile -Path $file -Cases @('passes')
+        Assert-Result 'selected case runs' ($cmd.ExitCode -eq 0 -and $cmd.Output -match '(?m)^Test: passes') $cmd.Output
+        Assert-Result 'unselected case does not run' ($cmd.Output -notmatch '(?m)^Test: skips' -and $cmd.SkipNotes.Count -eq 0 -and $cmd.Output -match 'ALL TESTS PASSED \(1 tests\)') $cmd.Output
+        Assert-Result 'filter does not leak' ([Environment]::GetEnvironmentVariable('CRUCIBLE_TEST_CASES') -ceq $prior) 'The parent environment changed.'
+        $missing = Invoke-NestedTestFile -Path $file -Cases @('missing: $ ->, case')
+        Assert-Result 'missing case fails by name' ($missing.ExitCode -ne 0 -and $missing.Output.Contains('missing: $ ->, case')) $missing.Output
+        try {
+            [Environment]::SetEnvironmentVariable('CRUCIBLE_TEST_CASES', 'parent value')
+            $restored = Invoke-NestedTestFile -Path $file -Cases @('passes')
+            Assert-Result 'existing parent filter is restored' ($restored.ExitCode -eq 0 -and [Environment]::GetEnvironmentVariable('CRUCIBLE_TEST_CASES') -ceq 'parent value') $restored.Output
+        } finally {
+            if ($null -eq $prior) { Remove-Item Env:CRUCIBLE_TEST_CASES -ErrorAction SilentlyContinue } else { [Environment]::SetEnvironmentVariable('CRUCIBLE_TEST_CASES', $prior) }
+        }
+    }
+
+    $results += Run-Test -Name 'Runner refuses a top-level case filter' -Body {
+        $old = [Environment]::GetEnvironmentVariable('CRUCIBLE_TEST_CASES')
+        try {
+            [Environment]::SetEnvironmentVariable('CRUCIBLE_TEST_CASES', 'passes')
+            $runner = Join-Path $REPO_ROOT 'powershell/run-all-tests.ps1'
+            $cmd = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $runner -List }
+            Assert-Result 'runner rejects filter' ($cmd.ExitCode -ne 0 -and $cmd.Output -match 'CRUCIBLE_TEST_CASES') $cmd.Output
+        } finally { if ($null -eq $old) { Remove-Item Env:CRUCIBLE_TEST_CASES -ErrorAction SilentlyContinue } else { [Environment]::SetEnvironmentVariable('CRUCIBLE_TEST_CASES', $old) } }
+    }
     # Item 381: failing reproduction. A plain capture of a test file whose output carries an
     # anchored SKIPPED: note hides that skip from the outer run, and nothing fails. The capture
     # owner must refuse it unless the caller declares the child nested or a fixture that plants

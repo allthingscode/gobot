@@ -361,6 +361,8 @@ review:
   ci_post_push_watch: false
   ci_timeout_minutes: 20
   ci_queued_grace_minutes: 15
+  ci_no_runs_grace_minutes: 2
+  ci_poll_seconds: 10
   ci_staging_branch_prefix: staging/
   ci_required_checks: build
 "@
@@ -393,16 +395,17 @@ review:
         Assert-Result -Name "bad timeout message" -Condition ($cmd.Output -match "review\.ci_timeout_minutes must be a non-negative integer") -FailureMessage ("expected the numeric message. Output: " + $cmd.Output)
     }
 
-    foreach ($key in @("ci_timeout_minutes", "ci_queued_grace_minutes")) {
+    foreach ($key in @("ci_timeout_minutes", "ci_queued_grace_minutes", "ci_no_runs_grace_minutes", "ci_poll_seconds")) {
         $results += Run-Test -Name "Validator checks review.$key numeric values" -Body {
-            foreach ($value in @("twenty", "-5", "2147483648", "0")) {
+            foreach ($value in @("twenty", "-5", "1.5", "2147483648", "0", "1")) {
                 $review = $goodReview -replace ("${key}: [0-9]+"), "${key}: $value"
                 $path = New-ReviewConfig -Name "numeric-review" -Review $review
                 $cmd = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $VALIDATE_SCRIPT -ConfigPath $path }
-                $expected = if ($value -eq "0") { 0 } else { 2 }
+                $expected = if ($value -eq "1" -or ($value -eq "0" -and $key -ne "ci_poll_seconds")) { 0 } else { 2 }
                 Assert-Result -Name "review.$key value $value verdict" -Condition ($cmd.ExitCode -eq $expected) -FailureMessage ($cmd.Output -join "`n")
                 if ($expected -ne 0) {
-                    Assert-Result -Name "review.$key invalid value is named" -Condition (($cmd.Output -join "`n").Contains("review.$key")) -FailureMessage ($cmd.Output -join "`n")
+                    $expectedMessage = if ($key -eq "ci_poll_seconds") { "positive integer of seconds" } else { "non-negative integer of minutes" }
+                    Assert-Result -Name "review.$key invalid value is named" -Condition (($cmd.Output -join "`n").Contains("review.$key must be a $expectedMessage")) -FailureMessage ($cmd.Output -join "`n")
                 }
             }
         }

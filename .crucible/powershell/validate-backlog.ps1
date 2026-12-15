@@ -347,6 +347,24 @@ try {
         }
     }
 
+    # The resolver also searches these bare directories, but specs belong in
+    # active or archived so their lifecycle checks cannot be bypassed. Live work
+    # there is invisible to the active scans, so it is an error; a terminal spec
+    # only warns, so upgrades do not break existing adopter backlogs.
+    foreach ($typeDir in @('features', 'bugs', 'chores')) {
+        $dir = Join-Path $backlogDir $typeDir
+        if (Test-Path -LiteralPath $dir) {
+            foreach ($file in @(Get-ChildItem -LiteralPath $dir -File -Filter '*.md')) {
+                $bareStatus = Get-BacklogSpecStatus -SpecPath $file.FullName
+                if ($bareStatus -in @('Production', 'Resolved', 'Abandoned')) {
+                    Write-Host "[WARN] Misplaced spec: $typeDir/$($file.Name) is $bareStatus. Move it to archived." -ForegroundColor Yellow
+                } else {
+                    $errors += "Misplaced spec: $typeDir/$($file.Name) has status '$bareStatus'. Move it to active or archived."
+                }
+            }
+        }
+    }
+
     # Check C: Archived Files Status Validation
     Write-Quiet "Validating archived files have correct frontmatter status..."
     $archivedDirs = @(

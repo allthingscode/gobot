@@ -11,7 +11,6 @@
 . (Join-Path $PSScriptRoot "injection-detector.ps1")
 . (Join-Path $PSScriptRoot "crucible-context.ps1")
 . (Join-Path $PSScriptRoot "worktree.ps1")
-. (Join-Path $PSScriptRoot "crucible-gates-wedge-report.ps1")
 
 function Invoke-CircuitBreakerGates {
     param([Parameter(Mandatory=$true)][hashtable]$Context)

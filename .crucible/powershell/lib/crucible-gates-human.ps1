@@ -15,6 +15,7 @@ if (-not (Test-Path -LiteralPath Function:Resolve-FilesystemPath)) { . (Join-Pat
 . (Join-Path $PSScriptRoot "crucible-context.ps1")
 . (Join-Path $PSScriptRoot "backlog-io.ps1")
 . (Join-Path $PSScriptRoot "worktree.ps1")
+# This is the common load site for the gates and the standalone human gate.
 . (Join-Path $PSScriptRoot "crucible-gates-wedge-report.ps1")
 . (Join-Path $PSScriptRoot "reason-text.ps1")
 . (Join-Path $PSScriptRoot "checks-not-run.ps1")
@@ -782,6 +783,10 @@ function Get-HumanGateAcceptConfig {
     $ciTimeoutMinutes = ConvertFrom-ReviewMinutes -Value $ciTimeoutVal -Key "ci_timeout_minutes"
     $ciQueuedGraceVal = Get-ConfiguredReview -Key "ci_queued_grace_minutes" -ProjectRoot $ProjectRoot
     $ciQueuedGraceMinutes = ConvertFrom-ReviewMinutes -Value $ciQueuedGraceVal -Key "ci_queued_grace_minutes"
+    $ciNoRunsGraceVal = Get-ConfiguredReview -Key "ci_no_runs_grace_minutes" -ProjectRoot $ProjectRoot
+    $ciNoRunsGraceMinutes = ConvertFrom-ReviewMinutes -Value $ciNoRunsGraceVal -Key "ci_no_runs_grace_minutes"
+    $ciPollVal = Get-ConfiguredReview -Key "ci_poll_seconds" -ProjectRoot $ProjectRoot
+    $ciPollSeconds = ConvertFrom-ReviewSeconds -Value $ciPollVal -Key "ci_poll_seconds"
     $ciRequiredChecks = Get-ConfiguredReview -Key "ci_required_checks" -ProjectRoot $ProjectRoot
     $ciPostPushWatchVal = Get-ConfiguredReview -Key "ci_post_push_watch" -ProjectRoot $ProjectRoot
     $ciPostPushWatch = ($ciPostPushWatchVal -eq "true")
@@ -791,8 +796,79 @@ function Get-HumanGateAcceptConfig {
         RequireGreenCi = $requireGreenCi
         CiTimeoutMinutes = $ciTimeoutMinutes
         CiQueuedGraceMinutes = $ciQueuedGraceMinutes
+        CiNoRunsGraceMinutes = $ciNoRunsGraceMinutes
+        CiPollSeconds = $ciPollSeconds
         CiRequiredChecks = $ciRequiredChecks
         CiPostPushWatch = $ciPostPushWatch
+    }
+}
+
+function Publish-VerifiedCommit {
+    param(
+        [string]$Sha, [string]$Primary, [string]$Staging, [string]$Task,
+        [string]$Log, [string]$History
+    )
+    $tip = @(Invoke-GitChecked { git rev-parse --verify ("refs/heads/" + $Primary) })
+    $tipCode = $LASTEXITCODE
+    $localTip = ($tip -join "").Trim()
+    if ($tipCode -eq 0) {
+        Invoke-GitChecked { git merge-base --is-ancestor $Sha ("refs/heads/" + $Primary) }
+    }
+    if ($tipCode -ne 0 -or $LASTEXITCODE -ne 0) {
+        $message = "Verified commit $Sha is not an ancestor of local $Primary tip $localTip; refusing publication."
+        Write-Host "[HUMAN GATE] ERROR: $message" -ForegroundColor Red
+        try {
+            Write-EventLog -Event "ci_publication_blocked" -TaskId $Task -Specialist "crucible" `
+                -Outcome "blocked" -Notes $message -LogFile $Log -CircuitBreakerHistoryFile $History
+        } catch {
+            Write-Host "[HUMAN GATE] WARNING: Failed to write ci_publication_blocked event: $_" -ForegroundColor Yellow
+        }
+        Invoke-GitChecked { git push origin --delete $Staging }
+        exit 1
+    }
+    if ($localTip -ne $Sha) {
+        Write-Host "[HUMAN GATE] Local $Primary has later commits; they stay unpublished." -ForegroundColor Yellow
+    }
+    Invoke-GitChecked { git push origin ($Sha + ":refs/heads/" + $Primary) }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[ERROR] git push failed. Please check network/credentials or run manually." -ForegroundColor Red
+        Invoke-GitChecked { git push origin --delete $Staging }
+        exit 1
+    }
+    $pushUrl = @(Invoke-GitChecked { git remote get-url --push --all origin })
+    if ($LASTEXITCODE -eq 0 -and $pushUrl.Count -gt 1) {
+        $message = "origin has $($pushUrl.Count) push URLs; cannot verify publication of $Sha; " +
+            "$Sha may already be published"
+        Write-Host "[HUMAN GATE] ERROR: $message" -ForegroundColor Red
+        try {
+            Write-EventLog -Event "ci_publication_blocked" -TaskId $Task -Specialist "crucible" `
+                -Outcome "blocked" -Notes $message -LogFile $Log -CircuitBreakerHistoryFile $History
+        } catch {
+            Write-Host "[HUMAN GATE] WARNING: Failed to write ci_publication_blocked event: $_" -ForegroundColor Yellow
+        }
+        Invoke-GitChecked { git push origin --delete $Staging }
+        exit 1
+    }
+    $remote = @()
+    if ($LASTEXITCODE -eq 0 -and $pushUrl.Count -eq 1) {
+        $remote = @(Invoke-GitChecked { git ls-remote $pushUrl[0] ("refs/heads/" + $Primary) })
+    } else {
+        $global:LASTEXITCODE = 1
+    }
+    $remoteCode = $LASTEXITCODE
+    $remoteSha = if ($remote.Count -eq 1) { ([string]$remote[0] -split '\s+')[0] } else { "" }
+    if ($remoteCode -ne 0 -or $remoteSha -ne $Sha) {
+        $message = "Pushed $Sha to $Primary, but the remote ref reads '$remoteSha'; " +
+            "$Sha may already be published. Verify origin before re-running."
+        Write-Host "[HUMAN GATE] ERROR: $message" -ForegroundColor Red
+        try {
+            Write-EventLog -Event "ci_publication_blocked" -TaskId $Task -Specialist "crucible" `
+                -Outcome "blocked" -Notes $message -LogFile $Log -CircuitBreakerHistoryFile $History
+        } catch {
+            Write-Host "[HUMAN GATE] WARNING: Failed to write ci_publication_blocked event: $_" -ForegroundColor Yellow
+        }
+        Invoke-GitChecked { git push origin --delete $Staging }
+        exit 1
     }
 }
 
@@ -816,6 +892,8 @@ function Invoke-HumanGatePublish {
     $requireGreenCi = $Config.RequireGreenCi
     $ciTimeoutMinutes = $Config.CiTimeoutMinutes
     $ciQueuedGraceMinutes = $Config.CiQueuedGraceMinutes
+    $ciNoRunsGraceMinutes = $Config.CiNoRunsGraceMinutes
+    $ciPollSeconds = $Config.CiPollSeconds
     $ciRequiredChecks = $Config.CiRequiredChecks
     $ciPostPushWatch = $Config.CiPostPushWatch
 
@@ -839,11 +917,11 @@ function Invoke-HumanGatePublish {
 
                 $watchScript = Join-Path (Split-Path -Parent $PSScriptRoot) "watch-adopter-ci.ps1"
                 Write-Host ("[HUMAN GATE] Watching origin CI for " + $mergedSha + " on staging ref " + $stagingBranch + " before finalizing...") -ForegroundColor Cyan
-                $watchCmdArgs = @("-Commit", $mergedSha, "-TimeoutMinutes", $ciTimeoutMinutes, "-QueuedGraceMinutes", $ciQueuedGraceMinutes, "-CrucibleRoot", $ProjectRoot)
+                $watchCmdArgs = @("-Commit", $mergedSha, "-TimeoutMinutes", $ciTimeoutMinutes, "-QueuedGraceMinutes", $ciQueuedGraceMinutes, "-NoRunsGraceMinutes", $ciNoRunsGraceMinutes, "-PollSeconds", $ciPollSeconds, "-CrucibleRoot", $ProjectRoot)
                 if (-not [string]::IsNullOrWhiteSpace($ciRequiredChecks)) {
                     $watchCmdArgs += @("-RequiredJobs", $ciRequiredChecks)
                 }
-                $ciOutput = @(& (Get-RunningPowerShellCommand) -NoProfile -ExecutionPolicy Bypass -File $watchScript @watchCmdArgs 2>&1)
+                $ciOutput = @(& (Get-RunningPowerShellCommand) -NoProfile -ExecutionPolicy Bypass -File $watchScript @watchCmdArgs -Branch $stagingBranch -FailuresFromAnyBranch 2>&1)
                 $ciExitCode = $LASTEXITCODE
                 foreach ($line in $ciOutput) {
                     Write-Host $line
@@ -851,16 +929,13 @@ function Invoke-HumanGatePublish {
 
                 if ($ciExitCode -eq 0) {
                     Write-Quiet "[HUMAN GATE] Pushing merged changes to origin/$PrimaryBranch..."
-                    Invoke-GitChecked { git push origin $PrimaryBranch }
-                    if ($LASTEXITCODE -ne 0) {
-                        Write-Host "[ERROR] git push failed. Please check network/credentials or run manually." -ForegroundColor Red
-                        exit 1
-                    }
+                    Publish-VerifiedCommit -Sha $mergedSha -Primary $PrimaryBranch -Staging $stagingBranch `
+                        -Task $TaskId -Log $LogFile -History $CircuitBreakerHistoryFile
                     Invoke-GitChecked { git push origin --delete $stagingBranch }
 
                     if ($ciPostPushWatch) {
                         Write-Host ("[HUMAN GATE] Watching origin CI post-push on " + $PrimaryBranch + " for " + $mergedSha + "...") -ForegroundColor Cyan
-                        $postPushOutput = @(& (Get-RunningPowerShellCommand) -NoProfile -ExecutionPolicy Bypass -File $watchScript @watchCmdArgs 2>&1)
+                        $postPushOutput = @(& (Get-RunningPowerShellCommand) -NoProfile -ExecutionPolicy Bypass -File $watchScript @watchCmdArgs -Branch $PrimaryBranch -Event "push" 2>&1)
                         $postPushExitCode = $LASTEXITCODE
                         foreach ($line in $postPushOutput) {
                             Write-Host $line
@@ -880,6 +955,16 @@ function Invoke-HumanGatePublish {
                                     -LogFile $LogFile -CircuitBreakerHistoryFile $CircuitBreakerHistoryFile
                             } catch {
                                 Write-Host "[HUMAN GATE] WARNING: Failed to write post_push_ci_missing_required_jobs event: $_" -ForegroundColor Yellow
+                            }
+                        } elseif ($postPushExitCode -ne 0) {
+                            $message = "Post-push CI for $mergedSha was not confirmed (exit $postPushExitCode)."
+                            Write-Host "[CI WATCH] STATUS=POST_PUSH_UNCONFIRMED: $message" -ForegroundColor Yellow
+                            try {
+                                Write-EventLog -Event "post_push_ci_unconfirmed" -TaskId $TaskId `
+                                    -Specialist "crucible" -Outcome "warning" -Notes $message `
+                                    -LogFile $LogFile -CircuitBreakerHistoryFile $CircuitBreakerHistoryFile
+                            } catch {
+                                Write-Host "[HUMAN GATE] WARNING: Failed to write post_push_ci_unconfirmed event: $_" -ForegroundColor Yellow
                             }
                         }
                     }
@@ -911,11 +996,8 @@ function Invoke-HumanGatePublish {
                     # Rationale: Only a CONFIRMED RED or API/tool failure withholds the master push; genuine inconclusive CI (timeout, CI_NOT_STARTED, NO_RUNS)
                     # still finalizes-with-warning so an infrastructure stall does not wedge the pipeline (F1/F2 stance).
                     Write-Quiet "[HUMAN GATE] Pushing merged changes to origin/$PrimaryBranch..."
-                    Invoke-GitChecked { git push origin $PrimaryBranch }
-                    if ($LASTEXITCODE -ne 0) {
-                        Write-Host "[ERROR] git push failed. Please check network/credentials or run manually." -ForegroundColor Red
-                        exit 1
-                    }
+                    Publish-VerifiedCommit -Sha $mergedSha -Primary $PrimaryBranch -Staging $stagingBranch `
+                        -Task $TaskId -Log $LogFile -History $CircuitBreakerHistoryFile
 
                     if ($ciExitCode -eq 2) {
                         Write-Host ("[HUMAN GATE] CI did not finish before timeout for " + $mergedSha + "; finalizing while CI continues.") -ForegroundColor Yellow

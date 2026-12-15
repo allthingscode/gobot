@@ -868,7 +868,7 @@ function Resolve-FilesystemPath { param($Path) $Path }
                     Copy-Item -LiteralPath (Join-Path $source 'crucible-lib.ps1') -Destination $root
                     # Only bootstrap existence checks execute; empty dependencies keep
                     # an earlier transitive import from masking the selected check.
-                    foreach ($name in @($helpers) + @('file-lock', 'crucible-command', 'platform')) {
+                    foreach ($name in @($helpers) + @('crucible-core', 'file-lock', 'crucible-command', 'platform')) {
                         if ($name -ne $case.Name) { Write-FixtureText (Join-Path $lib ($name + '.ps1')) '' }
                     }
                     $call = "& './crucible-lib.ps1'"

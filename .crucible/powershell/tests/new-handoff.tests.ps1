@@ -29,6 +29,7 @@ function Invoke-Test {
         [Parameter(Mandatory = $true)][string]$Name,
         [Parameter(Mandatory = $true)][scriptblock]$Script
     )
+    if (-not (Test-SelectedCase $Name)) { return }
     Write-Host "`n[TEST] $Name" -ForegroundColor Cyan
     & $Script
     Write-Host "[PASS] $Name" -ForegroundColor Green
@@ -1646,6 +1647,7 @@ budget_tier: "low"
         }
     }
 
+    Assert-SelectedCasesRan
     Write-Host "`nALL TESTS PASSED" -ForegroundColor Green
 } finally {
     Set-Location -LiteralPath $origLocation

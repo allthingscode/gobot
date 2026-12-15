@@ -85,6 +85,28 @@ $tempRoot = New-TestFixtureRoot -NameHint "validate-backlog-test"
 
 try {
     foreach ($case in @(
+        @{ Dir = 'bugs'; Id = 'B-462'; Status = 'Ready'; Row = $false },
+        @{ Dir = 'bugs'; Id = 'B-463'; Status = 'Resolved'; Row = $true },
+        @{ Dir = 'features'; Id = 'F-462'; Status = 'Ready'; Row = $false },
+        @{ Dir = 'chores'; Id = 'C-462'; Status = 'Resolved'; Row = $false }
+    )) {
+        $results += Run-Test -Name ("Item462 bare spec: $($case.Dir) $($case.Status)") -Body {
+            $root = Join-Path $tempRoot ("item462-" + $case.Id)
+            New-MinimalBacklogTree -Root $root
+            $relPath = "$($case.Dir)/$($case.Id)_Sample.md"
+            New-SpecFile -Root $root -RelPath $relPath -ItemId $case.Id -Status $case.Status
+            $backlog = Join-Path $root 'BACKLOG.md'
+            $row = if ($case.Row) { "| [$($case.Id)]($relPath) | P2 | $($case.Status) | Sample | Operator |" } else { '' }
+            Set-Content -LiteralPath $backlog -Value "# Backlog`n## Active Items`n| ID | Priority | Status | Title | Target |`n|---|---|---|---|---|`n$row" -Encoding UTF8
+            $r = Invoke-Validator -BacklogPath $backlog
+            if ($case.Status -eq 'Resolved') {
+                Assert-Result 'terminal bare spec warns and passes' ($r.ExitCode -eq 0 -and $r.Output.Contains("[WARN] Misplaced spec: $relPath")) ("exit $($r.ExitCode): $($r.Output)")
+            } else {
+                Assert-Result 'live bare spec is rejected and named' ($r.ExitCode -eq 2 -and $r.Output.Contains("Misplaced spec: $relPath")) ("exit $($r.ExitCode): $($r.Output)")
+            }
+        }
+    }
+    foreach ($case in @(
         @{ Field = 'priority'; Value = 'high' }, @{ Field = 'priority'; Value = 'P4' },
         @{ Field = 'priority'; Value = '""' }, @{ Field = 'budget_tier'; Value = 'bad-tier' },
         @{ Field = 'budget_tier'; Value = '""' }

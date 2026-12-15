@@ -866,6 +866,7 @@ exit 0
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+Assert-SelectedCasesRan
 $failed = @($results | Where-Object { -not $_ }).Count
 if ($failed -gt 0) {
     Write-Host ("`n$failed Crucible gate test(s) failed.") -ForegroundColor Red

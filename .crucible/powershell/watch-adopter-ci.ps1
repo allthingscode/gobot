@@ -1,6 +1,26 @@
+<#
+.PARAMETER Branch
+Only evaluate runs whose head branch and SHA match Branch and Commit.
+.PARAMETER Event
+Only evaluate runs triggered by this event, such as push.
+.PARAMETER FailuresFromAnyBranch
+With Branch, report completed red runs for the commit from any branch or event immediately.
+Green and required jobs still use the Branch and Event filters.
+.PARAMETER RequiredJobs
+Comma-separated job names. Each must succeed in at least one run; skipped instances provide no
+evidence. Any other conclusion blocks, as do missing or all-skipped jobs. Jobs are from each run's
+latest attempt, and failures in separate runs also block.
+.OUTPUTS
+Exit codes: 0 green; 1 red; 2 pending timeout; 3 no runs; 4 CI not started;
+5 missing or unsuccessful required jobs; 6 unavailable or API error (including
+unreadable job pages in the final poll); 7 invalid commit.
+#>
 param(
     [string]$Commit = "",
     [string]$Repo = "",
+    [string]$Branch = "",
+    [string]$Event = "",
+    [switch]$FailuresFromAnyBranch,
     [int]$TimeoutMinutes = 20,
     [string]$CrucibleRoot = "",
     [int]$NoRunsGraceMinutes = 2,
@@ -116,6 +136,52 @@ function Invoke-GhJson {
 }
 
 $script:LastGhError = ""
+$script:FailedRunConclusions = @('failure', 'timed_out', 'startup_failure')
+
+function Get-GhPages {
+    param([string]$Endpoint, [string]$Property, [string]$HostName)
+    $items = [System.Collections.Generic.List[object]]::new()
+    $ids = [System.Collections.Generic.HashSet[string]]::new()
+    $page = 1
+    $total = [long]0
+    do {
+        $argsList = @('api')
+        if (-not [string]::IsNullOrWhiteSpace($HostName) -and $HostName -ne 'github.com') {
+            $argsList += @('--hostname', $HostName)
+        }
+        $separator = if ($Endpoint.Contains('?')) { '&' } else { '?' }
+        $argsList += "${Endpoint}${separator}per_page=100&page=$page"
+        $response = Invoke-GhJson -Arguments $argsList
+        $data = $null
+        if ($response.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($response.Output)) {
+            try { $data = $response.Output | ConvertFrom-Json -ErrorAction Stop } catch { }
+        }
+        $count = [long]0
+        if ($null -eq $data -or $null -eq $data.PSObject.Properties[$Property] -or
+            $data.$Property -isnot [array] -or [string]$data.total_count -notmatch '^\d+$' -or
+            -not [long]::TryParse([string]$data.total_count, [ref]$count) -or
+            ($page -gt 1 -and $count -ne $total)) {
+            $script:LastGhError = "Could not read complete $Property page $page`: $($response.Output)"
+            return $null
+        }
+        if ($page -eq 1) { $total = $count }
+        $before = $items.Count
+        foreach ($item in $data.$Property) {
+            $id = [string]$item.id
+            if ([string]::IsNullOrWhiteSpace($id)) {
+                $script:LastGhError = "Missing id in $Property page $page"
+                return $null
+            }
+            if ($ids.Add($id)) { $items.Add($item) }
+        }
+        if ($items.Count -gt $total -or ($items.Count -lt $total -and $items.Count -eq $before)) {
+            $script:LastGhError = "Incomplete $Property page $page"
+            return $null
+        }
+        $page++
+    } while ($items.Count -lt $total)
+    return ,@($items)
+}
 
 function Get-RunList {
     param(
@@ -129,31 +195,9 @@ function Get-RunList {
     # Step 1: Enumerate workflows for the repository.
     # Query per-workflow runs after enumeration to tolerate private-repo API failures
     # that can affect 'gh run list'.
-    $wfArgs = @("api")
-    if (-not [string]::IsNullOrWhiteSpace($HostName) -and $HostName -ne "github.com") {
-        $wfArgs += @("--hostname", $HostName)
-    }
-    $wfArgs += "$repoPrefix/actions/workflows"
-    $wfResult = Invoke-GhJson -Arguments $wfArgs
-    if ($wfResult.ExitCode -ne 0) {
-        $script:LastGhError = $wfResult.Output.Trim()
-        return $null
-    }
-
-    $wfData = $null
-    if (-not [string]::IsNullOrWhiteSpace($wfResult.Output)) {
-        try {
-            $wfData = $wfResult.Output | ConvertFrom-Json
-        } catch {
-            $script:LastGhError = "Failed to parse workflows JSON: $_"
-            return $null
-        }
-    }
-    if ($null -eq $wfData -or $null -eq $wfData.workflows) {
-        return ,@()
-    }
-
-    $workflows = @($wfData.workflows | Where-Object { [string]$_.state -eq "active" })
+    $wfData = Get-GhPages -Endpoint "$repoPrefix/actions/workflows" -Property 'workflows' -HostName $HostName
+    if ($null -eq $wfData) { return $null }
+    $workflows = @($wfData | Where-Object { [string]$_.state -eq "active" })
     if ($workflows.Count -eq 0) {
         return ,@()
     }
@@ -162,28 +206,10 @@ function Get-RunList {
     $allRuns = @()
     foreach ($wf in $workflows) {
         $wfId = [string]$wf.id
-        $runArgs = @("api")
-        if (-not [string]::IsNullOrWhiteSpace($HostName) -and $HostName -ne "github.com") {
-            $runArgs += @("--hostname", $HostName)
-        }
-        $runArgs += "$repoPrefix/actions/workflows/$wfId/runs?head_sha=$CommitSha"
-        $runResult = Invoke-GhJson -Arguments $runArgs
-        if ($runResult.ExitCode -ne 0) {
-            $script:LastGhError = $runResult.Output.Trim()
-            return $null
-        }
-
-        $runData = $null
-        if (-not [string]::IsNullOrWhiteSpace($runResult.Output)) {
-            try {
-                $runData = $runResult.Output | ConvertFrom-Json
-            } catch {
-                $script:LastGhError = "Failed to parse workflow runs JSON: $_"
-                return $null
-            }
-        }
-        if ($null -ne $runData -and $null -ne $runData.workflow_runs) {
-            foreach ($r in @($runData.workflow_runs)) {
+        $runData = Get-GhPages -Endpoint "$repoPrefix/actions/workflows/$wfId/runs?head_sha=$CommitSha" -Property 'workflow_runs' -HostName $HostName
+        if ($null -eq $runData) { return $null }
+        if ($null -ne $runData) {
+            foreach ($r in @($runData)) {
                 $allRuns += [pscustomobject]@{
                     databaseId = $r.id
                     id         = $r.id
@@ -191,6 +217,9 @@ function Get-RunList {
                     conclusion = $r.conclusion
                     name       = $r.name
                     html_url   = $r.html_url
+                    head_branch = if ($null -ne $r.head_branch) { $r.head_branch } else { $r.headBranch }
+                    head_sha   = $r.head_sha
+                    event      = $r.event
                 }
             }
         }
@@ -205,7 +234,7 @@ function Write-FailedJobs {
         [string]$RepoSlug,
         [string]$HostName = "github.com"
     )
-    $badConclusions = @("failure", "timed_out", "cancelled")
+    $badConclusions = @($script:FailedRunConclusions) + @("cancelled")
     $repoPrefix = "repos/$RepoSlug"
     foreach ($run in $Runs) {
         if ($badConclusions -notcontains ([string]$run.conclusion)) {
@@ -220,37 +249,17 @@ function Write-FailedJobs {
             $browserUrl = "https://" + $browserHost + "/" + $RepoSlug + "/actions/runs/" + $runId
         }
 
-        $jobArgs = @("api")
-        if (-not [string]::IsNullOrWhiteSpace($HostName) -and $HostName -ne "github.com") {
-            $jobArgs += @("--hostname", $HostName)
-        }
-        $jobArgs += "$repoPrefix/actions/runs/$runId/jobs"
-        $view = Invoke-GhJson -Arguments $jobArgs
-        if ($view.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($view.Output)) {
-            $rawErr = if ($null -ne $view.Output) { $view.Output.Trim() } else { "" }
-            $statusMsg = "HTTP error"
-            if ($rawErr -match '(HTTP\s+\d+)') {
-                $statusMsg = $Matches[1]
-            } elseif (-not [string]::IsNullOrWhiteSpace($rawErr)) {
-                $statusMsg = $rawErr
-            }
+        $jobs = Get-GhPages -Endpoint "$repoPrefix/actions/runs/$runId/jobs" -Property 'jobs' -HostName $HostName
+        if ($null -eq $jobs) {
+            $statusMsg = $script:LastGhError
+            if ($statusMsg -match '(HTTP\s+\d+)') { $statusMsg = $Matches[1] }
             Write-Host ("  run " + $runId + ": job details unavailable (GET actions/runs/" + $runId + "/jobs -> " + $statusMsg + ")")
             Write-Host ("  run " + $runId + ": view in browser: " + $browserUrl)
             continue
         }
-        $details = $null
-        try {
-            $details = $view.Output | ConvertFrom-Json
-        } catch {
-            Write-Host ("  run " + $runId + ": job details unavailable (jobs response was not valid JSON)")
-            Write-Host ("  run " + $runId + ": view in browser: " + $browserUrl)
-            continue
-        }
-        if ($null -ne $details -and $null -ne $details.jobs) {
-            foreach ($job in @($details.jobs)) {
-                if ($badConclusions -contains ([string]$job.conclusion)) {
-                    Write-Host ("  " + $job.name)
-                }
+        foreach ($job in $jobs) {
+            if ($badConclusions -contains ([string]$job.conclusion)) {
+                Write-Host ("  " + $job.name)
             }
         }
     }
@@ -337,6 +346,7 @@ $buildDeadline = $null
 $lastRuns = @()
 
 while ($true) {
+    $unreadableJobs = $false
     $runs = Get-RunList -CommitSha $Commit -RepoSlug $repoIdentity.Slug -HostName $repoIdentity.Host
     if ($null -eq $runs) {
         Write-Host "[CI WATCH] STATUS=API_ERROR"
@@ -348,7 +358,39 @@ while ($true) {
         }
         exit 6
     }
-    $lastRuns = @($runs)
+    $lastRuns = @($runs | Where-Object {
+        ([string]::IsNullOrWhiteSpace($Branch) -or
+            ([string]$_.head_branch -ceq $Branch -and [string]$_.head_sha -eq $Commit)) -and
+        ([string]::IsNullOrWhiteSpace($Event) -or [string]$_.event -ceq $Event)
+    })
+
+    if ($FailuresFromAnyBranch -and -not [string]::IsNullOrWhiteSpace($Branch)) {
+        $redConclusions = $script:FailedRunConclusions
+        $redRuns = @($runs | Where-Object {
+            [string]$_.head_sha -eq $Commit -and [string]$_.status -eq 'completed' -and
+                $redConclusions -contains [string]$_.conclusion
+        })
+        $ignoredRuns = @($runs | Where-Object {
+            [string]$_.head_sha -eq $Commit -and [string]$_.head_branch -cne $Branch -and
+                [string]$_.status -eq 'completed' -and [string]$_.conclusion -ne 'success' -and
+                $redConclusions -notcontains [string]$_.conclusion
+        })
+        foreach ($run in $ignoredRuns) {
+            Write-Host ("  ignored off-branch run: branch=$($run.head_branch) event=$($run.event) " +
+                "conclusion=$($run.conclusion) url=$($run.html_url)")
+        }
+        if ($redRuns.Count -gt 0) {
+            Write-Host "[CI WATCH] STATUS=RED"
+            Write-Host ("  commit: " + $Commit)
+            foreach ($run in $redRuns) {
+                Write-Host ("  red run: branch=$($run.head_branch) event=$($run.event) " +
+                    "conclusion=$($run.conclusion) url=$($run.html_url)")
+            }
+            Write-Host "  failed jobs:"
+            Write-FailedJobs -Runs $redRuns -RepoSlug $repoIdentity.Slug -HostName $repoIdentity.Host
+            exit 1
+        }
+    }
 
     if ($lastRuns.Count -eq 0) {
         # No workflow run is registered for this commit yet. GitHub Actions can take
@@ -374,7 +416,7 @@ while ($true) {
     }
 
     if ($allCompleted) {
-        $badConclusions = @("failure", "timed_out", "cancelled")
+        $badConclusions = @($script:FailedRunConclusions) + @("cancelled")
         $hasRed = $false
         foreach ($run in $lastRuns) {
             if ($badConclusions -contains ([string]$run.conclusion)) {
@@ -393,44 +435,81 @@ while ($true) {
             $requiredList = @($RequiredJobs.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
             if ($requiredList.Count -gt 0) {
                 $observedJobs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                $successfulJobs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                $unsuccessfulJobs = @()
+                $jobsPending = $false
                 $repoPrefix = "repos/" + $repoIdentity.Slug
                 foreach ($run in $lastRuns) {
                     $runId = if ($run.databaseId) { $run.databaseId } else { $run.id }
-                    $jobArgs = @("api")
-                    if (-not [string]::IsNullOrWhiteSpace($repoIdentity.Host) -and $repoIdentity.Host -ne "github.com") {
-                        $jobArgs += @("--hostname", $repoIdentity.Host)
+                    $allJobs = Get-GhPages -Endpoint "$repoPrefix/actions/runs/$runId/jobs?filter=latest" -Property 'jobs' -HostName $repoIdentity.Host
+                    if ($null -eq $allJobs) {
+                        Write-Host ("  could not read jobs for run: " + $runId)
+                        $unreadableJobs = $true
+                        $jobsPending = $true
+                        continue
                     }
-                    $jobArgs += "$repoPrefix/actions/runs/$runId/jobs"
-                    $view = Invoke-GhJson -Arguments $jobArgs
-                    if ($view.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($view.Output)) {
-                        try {
-                            $details = $view.Output | ConvertFrom-Json
-                            foreach ($job in @($details.jobs)) {
-                                if (-not [string]::IsNullOrWhiteSpace($job.name)) {
-                                    [void]$observedJobs.Add(([string]$job.name).Trim())
-                                }
+                    foreach ($job in $allJobs) {
+                        if (-not [string]::IsNullOrWhiteSpace($job.name)) {
+                            $jobName = ([string]$job.name).Trim()
+                            if ($requiredList -contains $jobName -and
+                                $null -ne $job.PSObject.Properties["status"] -and
+                                [string]$job.status -ne "completed") {
+                                $jobsPending = $true
                             }
-                        } catch {}
+                            [void]$observedJobs.Add($jobName)
+                            if ([string]$job.conclusion -eq "success") {
+                                [void]$successfulJobs.Add($jobName)
+                            } elseif ([string]$job.conclusion -ne "skipped") {
+                                $unsuccessfulJobs += $job
+                            }
+                        }
                     }
                 }
-                $missingRequired = @()
-                foreach ($req in $requiredList) {
-                    if (-not $observedJobs.Contains($req)) {
-                        $missingRequired += $req
+                if (-not $jobsPending) {
+                    $missingRequired = @()
+                    $unsuccessfulRequired = @()
+                    $missingSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    $unsuccessfulSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    foreach ($req in $requiredList) {
+                        if (-not $observedJobs.Contains($req)) {
+                            if ($missingSet.Add($req)) { $missingRequired += $req }
+                        } elseif (-not $successfulJobs.Contains($req)) {
+                            $hasFailure = @($unsuccessfulJobs | Where-Object {
+                                [System.StringComparer]::OrdinalIgnoreCase.Equals(([string]$_.name).Trim(), $req)
+                            }).Count -gt 0
+                            if (-not $hasFailure -and $unsuccessfulSet.Add("$req (skipped)")) {
+                                $unsuccessfulRequired += "$req (skipped)"
+                            }
+                        }
+                        foreach ($job in $unsuccessfulJobs) {
+                            if ([System.StringComparer]::OrdinalIgnoreCase.Equals(([string]$job.name).Trim(), $req)) {
+                                $conclusion = [string]$job.conclusion
+                                if ([string]::IsNullOrWhiteSpace($conclusion)) { $conclusion = "no conclusion" }
+                                $entry = "$req ($conclusion)"
+                                if ($unsuccessfulSet.Add($entry)) { $unsuccessfulRequired += $entry }
+                            }
+                        }
                     }
-                }
-                if ($missingRequired.Count -gt 0) {
-                    Write-Host "[CI WATCH] STATUS=MISSING_REQUIRED_JOBS"
-                    Write-Host ("  commit: " + $Commit)
-                    Write-Host ("  missing required jobs: " + ($missingRequired -join ", "))
-                    exit 5
+                    if ($missingRequired.Count -gt 0 -or $unsuccessfulRequired.Count -gt 0) {
+                        Write-Host "[CI WATCH] STATUS=MISSING_REQUIRED_JOBS"
+                        Write-Host ("  commit: " + $Commit)
+                        if ($missingRequired.Count -gt 0) {
+                            Write-Host ("  missing required jobs: " + ($missingRequired -join ", "))
+                        }
+                        if ($unsuccessfulRequired.Count -gt 0) {
+                            Write-Host ("  unsuccessful required jobs: " + ($unsuccessfulRequired -join ", "))
+                        }
+                        exit 5
+                    }
                 }
             }
         }
 
-        Write-Host "[CI WATCH] STATUS=GREEN"
-        Write-Host ("  commit: " + $Commit)
-        exit 0
+        if (-not $jobsPending) {
+            Write-Host "[CI WATCH] STATUS=GREEN"
+            Write-Host ("  commit: " + $Commit)
+            exit 0
+        }
     }
 
     # A run still in queued/requested/waiting/pending has not been picked up by a
@@ -463,6 +542,11 @@ while ($true) {
             exit 4
         }
     } elseif ((Get-Date) -ge $buildDeadline) {
+        if ($unreadableJobs) {
+            Write-Host "[CI WATCH] STATUS=API_ERROR"
+            Write-Host ("  commit: " + $Commit)
+            exit 6
+        }
         Write-Host "[CI WATCH] STATUS=PENDING_TIMEOUT"
         Write-Host ("  commit: " + $Commit)
         $browserHost = if (-not [string]::IsNullOrWhiteSpace($repoIdentity.Host)) { $repoIdentity.Host } else { "github.com" }

@@ -23,8 +23,12 @@ param(
 )
 
 if ($PSBoundParameters.ContainsKey('Base')) { $Changed = $true }
+$suiteClock = [System.Diagnostics.Stopwatch]::StartNew()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($null -ne [Environment]::GetEnvironmentVariable('CRUCIBLE_TEST_CASES')) {
+    throw 'CRUCIBLE_TEST_CASES is only permitted for nested test files; unset it before running the test runner.'
+}
 
 $shardOption = if ($PSBoundParameters.ContainsKey('Shard')) { $Shard } else { $env:CRUCIBLE_TEST_SHARD }
 $countOption = if ($PSBoundParameters.ContainsKey('ShardCount')) { $ShardCount } else { $env:CRUCIBLE_TEST_SHARD_COUNT }
@@ -140,68 +144,190 @@ if ($markerErrors.Count -gt 0) {
     exit 1
 }
 
-# Scheduling weights are approximate Windows seconds. The eight largest files use
-# hosted run 46067596000 alongside the older estimates; update-bundle-core and
-# adopter-pipeline-e2e are scaled by item 421's measured local speedups.
+# Measured Windows seconds from the 2026-12-10 run (176 files, 8 jobs).
+# Regenerate: pwsh -File scripts/update-test-weights.ps1 -LogPath <runner-log>
+# BEGIN GENERATED TEST WEIGHTS
 $weights = @{
-    'update-bundle-core.tests.ps1'           = 770
-    'adopter-pipeline-e2e.tests.ps1'         = 530
-    'crucible-gates-human.tests.ps1'         = 956
-    'run-isolated-checks.tests.ps1'          = 793
-    'launch-codex-specialist.tests.ps1'      = 718
-    'project-native-roots.tests.ps1'         = 534
-    'crucible-refusals.tests.ps1'            = 508
-    'adopter-update-materialization.tests.ps1' = 461
-    'run-all-tests-runner.tests.ps1'         = 426
-    'native-alias-sweep.tests.ps1'           = 415
-    'operator-merge-verification.tests.ps1'  = 141
-    'check-assertion-deletion.tests.ps1'     = 136
-    'crucible.tests.ps1'                      = 133
-    'crucible-gates-reject-abandon.tests.ps1' = 125
-    'update-bundle-rename-prune.tests.ps1'   = 122
-    'shipped-tests-framework-layout.tests.ps1' = 118
-    'update-bundle-scope-snapshot.tests.ps1' = 93
-    'watch-adopter-ci.tests.ps1'             = 88
-    'init-project-config-version.tests.ps1'  = 82
-    'check-linux-leg.tests.ps1'              = 81
-    'implementation-hooks.tests.ps1'         = 79
-    'crucible-gates-breakers.tests.ps1'       = 75
-    'shipped-tests-crucible-lint.tests.ps1'  = 70
-    'project-hook-chaining.tests.ps1'        = 69
-    'check-generated-docs.tests.ps1'         = 62
-    'validate-config.tests.ps1'              = 61
-    'new-handoff.tests.ps1'                  = 56
-    'validate-backlog.tests.ps1'             = 55
-    'rebaseline-handoff.tests.ps1'           = 51
-    'init-project-core.tests.ps1'            = 51
-    'init-project-instructions.tests.ps1'    = 50
-    'check-prompt-version.tests.ps1'         = 49
-    'crucible-doctor.tests.ps1'               = 48
-    'examples-mirror-sync.tests.ps1'         = 45
-    'install-manifest.tests.ps1'             = 42
-    'crucible-gates-routing.tests.ps1'        = 42
-    'analyze-evals.tests.ps1'                = 36
-    'adopter-bootstrap.tests.ps1'            = 36
-    'concurrent-worktrees.tests.ps1'         = 36
-    'check-merge-conflicts.tests.ps1'        = 34
-    'check-mojibake.tests.ps1'               = 33
-    'scope-violation-circuit-breaker.tests.ps1' = 32
-    'init-rerun-task-md.tests.ps1'           = 32
-    'factory-shim.tests.ps1'                 = 31
-    'check-ascii.tests.ps1'                  = 31
-    'status-drift.tests.ps1'                 = 30
-    'crucible-gates-completion.tests.ps1'     = 30
-    'update-bundle-custom-regions.tests.ps1' = 29
-    'staged-gate-scans.tests.ps1'            = 29
-    'no-code-closure.tests.ps1'              = 27
-    'archive-task.tests.ps1'                 = 27
-    'crucible-gates-affinity.tests.ps1'       = 25
-    'crucible-gates-handoff.tests.ps1'        = 24
-    'install-hooks.tests.ps1'                = 23
-    'adopter-smoke.tests.ps1'                = 20
-    'provenance-manifest.tests.ps1'          = 20
-    'budget-overrun-circuit-breaker.tests.ps1' = 20
+    'adopter-bootstrap.tests.ps1' = 65
+    'adopter-install-materialization.tests.ps1' = 31
+    'adopter-pipeline-e2e.tests.ps1' = 784
+    'adopter-smoke.tests.ps1' = 49
+    'adopter-update-materialization.tests.ps1' = 103
+    'analyze-evals.tests.ps1' = 52
+    'archive-task.tests.ps1' = 43
+    'ascii-safe-text.tests.ps1' = 5
+    'backlog-io.tests.ps1' = 19
+    'backlog-lock.tests.ps1' = 22
+    'blocked.tests.ps1' = 28
+    'budget-overrun-circuit-breaker.tests.ps1' = 49
+    'changed-path-consumers.tests.ps1' = 3
+    'check-ascii.tests.ps1' = 40
+    'check-assertion-deletion.tests.ps1' = 190
+    'check-culture-sensitive-time.tests.ps1' = 11
+    'check-file-affinity.tests.ps1' = 16
+    'check-generated-docs.tests.ps1' = 138
+    'check-linux-leg.tests.ps1' = 103
+    'check-merge-conflicts.tests.ps1' = 216
+    'check-mojibake.tests.ps1' = 47
+    'check-prompt-version.tests.ps1' = 57
+    'ci-docs-only.tests.ps1' = 6
+    'clear-session-state.tests.ps1' = 9
+    'codex-launch-outcome.tests.ps1' = 5
+    'command-path-boundaries.tests.ps1' = 2
+    'command-values.tests.ps1' = 3
+    'commit-by-default-parity.tests.ps1' = 15
+    'concurrent-worktrees.tests.ps1' = 74
+    'config-helpers.tests.ps1' = 78
+    'config-project-root.tests.ps1' = 3
+    'config-reference-codex-models.tests.ps1' = 2
+    'configured-runtime-paths.tests.ps1' = 63
+    'crucible-command.tests.ps1' = 96
+    'crucible-context.tests.ps1' = 15
+    'crucible-doctor.tests.ps1' = 188
+    'crucible-gates-affinity.tests.ps1' = 89
+    'crucible-gates-breakers.tests.ps1' = 196
+    'crucible-gates-budget-tier.tests.ps1' = 483
+    'crucible-gates-completion.tests.ps1' = 104
+    'crucible-gates-decision.tests.ps1' = 240
+    'crucible-gates-handoff.tests.ps1' = 97
+    'crucible-gates-human.tests.ps1' = 1269
+    'crucible-gates-integrity.tests.ps1' = 70
+    'crucible-gates-merge-rebase.tests.ps1' = 61
+    'crucible-gates-reject-abandon.tests.ps1' = 279
+    'crucible-gates-routing.tests.ps1' = 79
+    'crucible-gates-wedge-report.tests.ps1' = 5
+    'crucible-health.tests.ps1' = 26
+    'crucible-lint-authoring.tests.ps1' = 49
+    'crucible-refusals.tests.ps1' = 494
+    'crucible-status.tests.ps1' = 24
+    'crucible-usage.tests.ps1' = 6
+    'crucible.tests.ps1' = 412
+    'culture-timestamps.tests.ps1' = 40
+    'deployment-approval-contract.tests.ps1' = 44
+    'deployment-finalization-contract.tests.ps1' = 7
+    'deprecated-entrypoint-references.tests.ps1' = 6
+    'documented-commands.tests.ps1' = 25
+    'documented-paths-ship.tests.ps1' = 28
+    'entry-closure.tests.ps1' = 3
+    'event-log.tests.ps1' = 8
+    'examples-mirror-sync.tests.ps1' = 75
+    'fabricated-test-result-circuit-breaker.tests.ps1' = 69
+    'factory-shim.tests.ps1' = 67
+    'file-lock.tests.ps1' = 12
+    'filesystem-qualification.tests.ps1' = 2
+    'fixture-capture-guard.tests.ps1' = 35
+    'fixture-root-conformance.tests.ps1' = 12
+    'format-owners-review.tests.ps1' = 8
+    'format-owners.tests.ps1' = 179
+    'framework-gitignore.tests.ps1' = 13
+    'framework-worktree-hygiene.tests.ps1' = 21
+    'gate-reason-rule.tests.ps1' = 9
+    'git-discard-guard.tests.ps1' = 8
+    'git-discard-safety.tests.ps1' = 136
+    'git-test-isolation.tests.ps1' = 18
+    'gitignore-conformance.tests.ps1' = 26
+    'grooming-boundary.tests.ps1' = 2
+    'grooming-closure.tests.ps1' = 11
+    'grooming-stub-deviation.tests.ps1' = 2
+    'grooming-task-reason.tests.ps1' = 34
+    'handoff-root-relative.tests.ps1' = 33
+    'handoff.tests.ps1' = 20
+    'harness-crash-detection.tests.ps1' = 3
+    'harness-progress.tests.ps1' = 13
+    'harness-skip-summary.tests.ps1' = 18
+    'hook-bypass-circuit-breaker.tests.ps1' = 14
+    'human-gate-rework.tests.ps1' = 97
+    'implementation-hooks.tests.ps1' = 133
+    'implementation-instruction-contract.tests.ps1' = 15
+    'init-project-config-version.tests.ps1' = 181
+    'init-project-core.tests.ps1' = 107
+    'init-project-instructions.tests.ps1' = 84
+    'init-rerun-task-md.tests.ps1' = 76
+    'injection-detector.tests.ps1' = 3
+    'install-hooks.tests.ps1' = 28
+    'install-manifest.tests.ps1' = 87
+    'installed-bundle-safety.tests.ps1' = 891
+    'item284-review.tests.ps1' = 61
+    'launch-codex-specialist.tests.ps1' = 353
+    'library-resource-safety.tests.ps1' = 3
+    'line-ending-conformance.tests.ps1' = 23
+    'local-helper-presence.tests.ps1' = 102
+    'manifest-path-boundaries.tests.ps1' = 31
+    'missing-directory-boundaries.tests.ps1' = 17
+    'model-selection.tests.ps1' = 6
+    'native-alias-sweep.tests.ps1' = 255
+    'native-stderr-idiom.tests.ps1' = 15
+    'new-handoff-entrypoint.tests.ps1' = 48
+    'new-handoff.tests.ps1' = 294
+    'no-code-closure.tests.ps1' = 64
+    'operator-merge-verification.tests.ps1' = 358
+    'orchestrator-advance.tests.ps1' = 3
+    'path-owners-review.tests.ps1' = 11
+    'path-owners-sites.tests.ps1' = 7
+    'phase-prompt-handoff-example.tests.ps1' = 3
+    'pipeline-dag.tests.ps1' = 3
+    'platform-invoke-git.tests.ps1' = 3
+    'platform.tests.ps1' = 9
+    'pre-push-hook.tests.ps1' = 46
+    'printed-commands.tests.ps1' = 66
+    'process-path-boundaries.tests.ps1' = 38
+    'profile-tests.tests.ps1' = 7
+    'project-hook-chaining.tests.ps1' = 101
+    'project-native-roots.tests.ps1' = 265
+    'project-root.tests.ps1' = 26
+    'provenance-manifest.tests.ps1' = 22
+    'provider-path-boundaries.tests.ps1' = 9
+    'rebaseline-handoff.tests.ps1' = 86
+    'record-research-gate.tests.ps1' = 45
+    'regex-hygiene.tests.ps1' = 2
+    'repo-scan.tests.ps1' = 13
+    'research-findings.tests.ps1' = 60
+    'research-root-relative.tests.ps1' = 54
+    'retire-check-not-run.tests.ps1' = 68
+    'review-criteria-evidence.tests.ps1' = 2
+    'reviewer-repair-pass-routing.tests.ps1' = 5
+    'run-all-tests-runner.tests.ps1' = 522
+    'run-all-tests-serial-marker.tests.ps1' = 25
+    'run-all-tests-shards.tests.ps1' = 26
+    'run-all-tests-stdin.tests.ps1' = 17
+    'run-all-tests-worktree-cleanup.tests.ps1' = 467
+    'run-isolated-checks.tests.ps1' = 358
+    'run-lock.tests.ps1' = 22
+    'runaway-loop-circuit-breaker.tests.ps1' = 14
+    'runtime-root-relative.tests.ps1' = 5
+    'scope-violation-circuit-breaker.tests.ps1' = 70
+    'script-diagnostics.tests.ps1' = 81
+    'script-invocations.tests.ps1' = 18
+    'session-output.tests.ps1' = 64
+    'shared-adopter-fixture.tests.ps1' = 14
+    'shipped-tests-crucible-lint.tests.ps1' = 129
+    'shipped-tests-framework-layout.tests.ps1' = 346
+    'spec-lookup.tests.ps1' = 37
+    'staged-gate-scans.tests.ps1' = 37
+    'status-drift.tests.ps1' = 33
+    'sticky-target.tests.ps1' = 5
+    'sync-claude-agents.tests.ps1' = 48
+    'task-checklist.tests.ps1' = 4
+    'task-rewind.tests.ps1' = 28
+    'temp-path-portability.tests.ps1' = 4
+    'test-command-advice.tests.ps1' = 31
+    'test-selection.tests.ps1' = 87
+    'update-bundle-core.tests.ps1' = 408
+    'update-bundle-custom-regions.tests.ps1' = 30
+    'update-bundle-rename-prune.tests.ps1' = 116
+    'update-bundle-scope-snapshot.tests.ps1' = 94
+    'update-classification.tests.ps1' = 2
+    'update-session-state-lock.tests.ps1' = 50
+    'validate-backlog.tests.ps1' = 164
+    'validate-config.tests.ps1' = 180
+    'validate-dev-log.tests.ps1' = 5
+    'validate-handoff-rebase-rework.tests.ps1' = 10
+    'validate-handoff-reviewer-checks.tests.ps1' = 17
+    'validate-handoff-schema.tests.ps1' = 63
+    'watch-adopter-ci.tests.ps1' = 134
+    'worktree.tests.ps1' = 35
 }
+# END GENERATED TEST WEIGHTS
 
 if ($numberOfShards -gt 1) {
     # Place each file in the least-loaded shard, with ordinal names and then
@@ -514,11 +640,121 @@ try {
         }
     }
 
+    . (Join-Path $PSScriptRoot 'lib/config-helpers.ps1')
+    $sessionPath = Resolve-FilesystemPath -Path (Get-ConfiguredPath -Key 'session' -ProjectRoot (Split-Path -Parent $PSScriptRoot))
+    $sessionCandidates = [Collections.Generic.Dictionary[string, IO.FileInfo]]::new([StringComparer]::Ordinal)
+    $sessionDirty = $false
+
+    function Get-RunnerSessionSnapshot {
+        $snapshot = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+        if (-not (Test-Path -LiteralPath $sessionPath)) { return $snapshot }
+        if (-not (Test-Path -LiteralPath $sessionPath -PathType Container)) {
+            throw "Configured session path is not a directory: $sessionPath"
+        }
+        $snapshot['.'] = 'directory'
+        foreach ($entry in @(Get-ChildItem -LiteralPath $sessionPath -Recurse -Force)) {
+            $name = Get-PathRelativeToDirectory -Path $entry.FullName -Directory $sessionPath -Separator '/'
+            $snapshot[$name] = if ($entry.PSIsContainer) { 'directory' } else {
+                'file ' + (Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash
+            }
+        }
+        return $snapshot
+    }
+
+    function Compare-RunnerSessionSnapshot {
+        param($Before, $After)
+        $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($name in $Before.Keys) { [void]$names.Add($name) }
+        foreach ($name in $After.Keys) { [void]$names.Add($name) }
+        foreach ($name in $names) {
+            if (-not $Before.ContainsKey($name)) { "added: $name ($($After[$name]))" }
+            elseif (-not $After.ContainsKey($name)) { "removed: $name ($($Before[$name]))" }
+            elseif ($Before[$name] -cne $After[$name]) { "changed: $name ($($Before[$name]) -> $($After[$name]))" }
+        }
+    }
+
+    # Attribution needs to notice identical-byte rewrites as well as content changes.
+    # Keep this separate from the content-only snapshots used for detection.
+    function Get-RunnerSessionMetadataSnapshot {
+        $snapshot = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+        if (-not (Test-Path -LiteralPath $sessionPath)) { return $snapshot }
+        $root = Get-Item -LiteralPath $sessionPath -Force
+        if (-not $root.PSIsContainer) { throw "Configured session path is not a directory: $sessionPath" }
+        foreach ($entry in @($root) + @(Get-ChildItem -LiteralPath $sessionPath -Recurse -Force)) {
+            $name = if ($entry.FullName -eq $root.FullName) { '.' } else {
+                Get-PathRelativeToDirectory -Path $entry.FullName -Directory $sessionPath -Separator '/'
+            }
+            $length = if ($entry.PSIsContainer) { 'directory' } else { [string]$entry.Length }
+            $snapshot[$name] = "$length $($entry.LastWriteTimeUtc.Ticks)"
+        }
+        return $snapshot
+    }
+
+    function Test-RunnerSessionChange {
+        param($Before, $After, $Files)
+        $difference = @(Compare-RunnerSessionSnapshot -Before $Before -After $After)
+        if ($difference.Count -eq 0) { return }
+        $script:sessionDirty = $true
+        Write-Host 'Session tree changed:' -ForegroundColor Red
+        foreach ($line in $difference) { Write-Host "  $line" -ForegroundColor Red }
+        $names = @($Files | ForEach-Object { $_.Name } | Sort-Object -CaseSensitive -Unique)
+        Write-Host ("Session change overlapping files: " + ($names -join ', ')) -ForegroundColor Red
+        foreach ($candidate in $Files) { $sessionCandidates[$candidate.Name] = $candidate }
+    }
+
+    function Invoke-SessionAttribution {
+        if (-not $sessionDirty) { return }
+        Write-Host 'Rerunning overlapping files serially for session attribution...' -ForegroundColor Yellow
+        $writers = @()
+        foreach ($name in @($sessionCandidates.Keys | Sort-Object -CaseSensitive)) {
+            $before = Get-RunnerSessionSnapshot
+            $metadataBefore = Get-RunnerSessionMetadataSnapshot
+            $item = Start-TestProcess -file $sessionCandidates[$name]
+            try {
+                while ($true) {
+                    $item.OutRead = Read-PendingLines -Pending $item.OutRead -Reader $item.Proc.StandardOutput -Lines $item.OutLines -Idle $item.Idle
+                    $item.ErrRead = Read-PendingLines -Pending $item.ErrRead -Reader $item.Proc.StandardError -Lines $item.ErrLines -Idle $item.Idle
+                    $item.Proc.Refresh()
+                    if ($item.Proc.HasExited -and $null -eq $item.OutRead -and $null -eq $item.ErrRead) { break }
+                    if (-not $NoTimeout -and $item.Idle.Elapsed.TotalSeconds -ge $IdleTimeoutSeconds) {
+                        if (-not $item.Proc.HasExited) {
+                            $item.StopAttempted = $true
+                            Stop-TestProcess -Item $item
+                        }
+                        Write-Host "Session attribution rerun did not finish cleanly: $name" -ForegroundColor Red
+                        break
+                    }
+                    Start-Sleep -Milliseconds 50
+                }
+                if ($item.Proc.HasExited -and $item.Proc.ExitCode -ne 0) {
+                    Write-Host "Session attribution rerun failed: $name (exit $($item.Proc.ExitCode))" -ForegroundColor Red
+                }
+            } finally {
+                if (-not $item.StopAttempted -and -not $item.Proc.HasExited) { Stop-TestProcess -Item $item }
+                $item.Proc.Dispose()
+            }
+            $after = Get-RunnerSessionSnapshot
+            $metadataAfter = Get-RunnerSessionMetadataSnapshot
+            $difference = @(Compare-RunnerSessionSnapshot -Before $before -After $after)
+            $metadataDifference = @(Compare-RunnerSessionSnapshot -Before $metadataBefore -After $metadataAfter)
+            if ($difference.Count -gt 0 -or $metadataDifference.Count -gt 0) {
+                $writers += $name
+                Write-Host "Session attribution writer: $name" -ForegroundColor Red
+                foreach ($line in $difference) { Write-Host "  $line" -ForegroundColor Red }
+                foreach ($line in $metadataDifference) { Write-Host "  metadata $line" -ForegroundColor Red }
+            }
+        }
+        if ($writers.Count -eq 0) {
+            Write-Host 'Session attribution could not reproduce the change; rerun with -Serial to name the writer.' -ForegroundColor Red
+        }
+    }
+
     if ($Serial) {
         Write-Host "Running tests in serial mode..." -ForegroundColor Cyan
         $failedTests = @()
         $passCount = 0
         $skipNotes = @()
+        $sessionBefore = Get-RunnerSessionSnapshot
 
         foreach ($file in $testFiles) {
             Write-Host "Running $($file.Name)..." -ForegroundColor Cyan
@@ -631,8 +867,12 @@ try {
                     if (-not $item.StopAttempted -and -not $proc.HasExited) { Stop-TestProcess -Item $item }
                 } finally { $proc.Dispose() }
             }
+            $sessionAfter = Get-RunnerSessionSnapshot
+            Test-RunnerSessionChange -Before $sessionBefore -After $sessionAfter -Files @($file)
+            $sessionBefore = $sessionAfter
         }
 
+        Invoke-SessionAttribution
         Write-Host ""
         Write-Host "--- Test Summary ---" -ForegroundColor Cyan
         Write-Host "Passed: $passCount" -ForegroundColor Green
@@ -646,10 +886,11 @@ try {
             }
         }
         Write-SurvivingRunRootSummary
-        if ($failedTests.Count -gt 0) {
-            Write-Host "Failure log: $failureLog"
+        if ($failedTests.Count -gt 0 -or $sessionDirty) {
+            if ($failedTests.Count -gt 0) { Write-Host "Failure log: $failureLog" }
             $sortedFailed = @($failedTests | Sort-Object)
-            Write-Host "Failed: $($sortedFailed.Count) ($($sortedFailed -join ', '))" -ForegroundColor Red
+            if ($sortedFailed.Count -gt 0) { Write-Host "Failed: $($sortedFailed.Count) ($($sortedFailed -join ', '))" -ForegroundColor Red }
+            if ($sessionDirty) { Write-Host 'Failed: session tree changed' -ForegroundColor Red }
             $exitCode = 1
         } else {
             Write-Host "All tests passed!" -ForegroundColor Green
@@ -668,6 +909,8 @@ try {
         $running = @()
         $completed = @()
         $runError = $null
+        $sessionBefore = Get-RunnerSessionSnapshot
+        $sessionWindow = [Collections.Generic.Dictionary[string, IO.FileInfo]]::new([StringComparer]::Ordinal)
 
         try {
             # 1. Run the pool, then each serial-marked file alone with the same loop.
@@ -693,6 +936,7 @@ try {
 
                         $item = Start-TestProcess -file $file
                         $running += $item
+                        $sessionWindow[$file.Name] = $file
                     }
 
                     # Check status of running processes
@@ -734,6 +978,13 @@ try {
                         }
 
                         if ($exited) {
+                            $sessionAfter = Get-RunnerSessionSnapshot
+                            Test-RunnerSessionChange -Before $sessionBefore -After $sessionAfter -Files @($sessionWindow.Values)
+                            $sessionBefore = $sessionAfter
+                            $sessionWindow = [Collections.Generic.Dictionary[string, IO.FileInfo]]::new([StringComparer]::Ordinal)
+                            foreach ($active in $running) {
+                                if ($null -ne $active.Proc -and $active -ne $item) { $sessionWindow[$active.File.Name] = $active.File }
+                            }
                             $sw.Stop()
                             $item.Idle.Stop()
                             $duration = [Math]::Round($sw.Elapsed.TotalSeconds, 2)
@@ -833,6 +1084,8 @@ try {
             }
         }
 
+        Invoke-SessionAttribution
+
         # 2. Print detailed failures
         $failedItems = @($completed | Where-Object { $_.ExitCode -ne 0 -or (Test-OutputHasFailure -Output $_.Output) })
         if ($failedItems.Count -gt 0) {
@@ -898,10 +1151,11 @@ try {
             }
         }
         Write-SurvivingRunRootSummary
-        if ($failedTests.Count -gt 0) {
-            Write-Host "Failure log: $failureLog"
+        if ($failedTests.Count -gt 0 -or $sessionDirty) {
+            if ($failedTests.Count -gt 0) { Write-Host "Failure log: $failureLog" }
             $sortedFailed = @($failedTests | Sort-Object)
-            Write-Host "Failed: $($sortedFailed.Count) ($($sortedFailed -join ', '))" -ForegroundColor Red
+            if ($sortedFailed.Count -gt 0) { Write-Host "Failed: $($sortedFailed.Count) ($($sortedFailed -join ', '))" -ForegroundColor Red }
+            if ($sessionDirty) { Write-Host 'Failed: session tree changed' -ForegroundColor Red }
             $exitCode = 1
         } else {
             Write-Host "All tests passed!" -ForegroundColor Green
@@ -923,6 +1177,19 @@ try {
         if ($null -ne $runLock) {
             Exit-RunLock -Lock $runLock
         }
+    }
+}
+$runnerRoot = Split-Path -Parent $PSScriptRoot
+# The Linux stamp producer is framework-only and is omitted from installed bundles.
+if ($IsWindows -and -not $Changed -and -not $List -and $numberOfShards -eq 0 -and
+    (Test-Path -LiteralPath (Join-Path $runnerRoot 'scripts/test-linux.ps1') -PathType Leaf)) {
+    try {
+        $privateDir = Join-Path $runnerRoot '.private'
+        [System.IO.Directory]::CreateDirectory($privateDir) | Out-Null
+        $seconds = $suiteClock.Elapsed.TotalSeconds.ToString('R', [System.Globalization.CultureInfo]::InvariantCulture)
+        [System.IO.File]::WriteAllText((Join-Path $privateDir 'windows-suite-seconds.txt'), $seconds, [System.Text.UTF8Encoding]::new($false))
+    } catch {
+        Write-Host "[WARN] Could not record Windows suite duration: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
 if ($exitCode -ne 0) { exit $exitCode }

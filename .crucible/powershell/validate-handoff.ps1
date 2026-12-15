@@ -12,8 +12,22 @@ trap {
     [Console]::Error.WriteLine("validate-handoff.ps1 crashed: " + $_.Exception.Message)
     exit 2
 }
-$crucibleLibPath = Join-Path $PSScriptRoot "crucible-lib.ps1"
-. $crucibleLibPath
+. (Join-Path $PSScriptRoot "lib/crucible-core.ps1")
+$helpersPath = Join-Path $PSScriptRoot "lib/config-helpers.ps1"
+if (-not (Test-Path -LiteralPath $helpersPath)) {
+    [Console]::Error.WriteLine("Required helper script not found at $helpersPath; your Crucible bundle is incomplete. Please see docs/updating.md to sync your bundle from the source repository.")
+    exit 1
+}
+. $helpersPath
+. (Join-Path $PSScriptRoot "lib/file-lock.ps1")
+$pipelineDagPath = Join-Path $PSScriptRoot "lib/pipeline-dag.ps1"
+if (-not (Test-Path -LiteralPath $pipelineDagPath)) {
+    [Console]::Error.WriteLine("Required helper script not found at $pipelineDagPath; your Crucible bundle is incomplete. Please see docs/updating.md to sync your bundle from the source repository.")
+    exit 1
+}
+. $pipelineDagPath
+. (Join-Path $PSScriptRoot "lib/platform.ps1")
+. (Join-Path $PSScriptRoot "lib/backlog-io.ps1")
 . (Join-Path (Join-Path $PSScriptRoot "lib") "no-code-closure.ps1")
 
 # Default schema location: framework's own schemas/ directory (one level up from powershell/).

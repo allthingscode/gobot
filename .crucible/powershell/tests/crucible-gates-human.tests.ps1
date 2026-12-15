@@ -91,6 +91,21 @@ function New-FakeGhForGate {
     New-Item -ItemType Directory -Path $Dir -Force | Out-Null
     $impl = Join-Path $Dir "gh-impl.ps1"
     $safeMode = $Mode.Replace("'", "''")
+    $gitExe = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+    $gitShim = @'
+$GitArgs = @($args)
+if ($GitArgs[0] -eq 'ls-remote') {
+    $GitArgs[1] | Set-Content (Join-Path $PSScriptRoot 'ls-remote-url.txt')
+    if ('__MODE__' -eq 'remote-mismatch') {
+        "0000000000000000000000000000000000000001`t$($GitArgs[2])"
+        exit 0
+    }
+}
+& '__GIT_EXE__' @GitArgs
+exit $LASTEXITCODE
+'@
+    $gitShim.Replace('__GIT_EXE__', $gitExe.Replace("'", "''")).Replace('__MODE__', $safeMode) |
+        Set-Content -LiteralPath (Join-Path $Dir 'git.ps1') -Encoding ASCII
     (@"
 `$Mode = '$safeMode'
 `$verb = ""
@@ -101,7 +116,12 @@ if (`$verb -eq "auth status") {
 }
 if (`$verb -eq "api repos" -or (`$args.Count -ge 1 -and `$args[0] -eq "api")) {
     `$endpoint = `$args[`$args.Count - 1]
-    if (`$endpoint -match "actions/workflows$") {
+    if (`$endpoint -match "actions/workflows(?:\?|$)") {
+        if (`$Mode -eq 'incomplete-workflows') {
+            if (`$endpoint -match 'page=2') { Write-Output '{"total_count":2,"workflows":[]}'; exit 0 }
+            Write-Output '{"total_count":2,"workflows":[{"id":2001,"state":"active"}]}'
+            exit 0
+        }
         if (`$Mode -eq "api-error" -or `$Mode -eq "404") {
             Write-Output "HTTP 404: Not Found"
             exit 1
@@ -110,11 +130,90 @@ if (`$verb -eq "api repos" -or (`$args.Count -ge 1 -and `$args[0] -eq "api")) {
         exit 0
     }
     if (`$endpoint -match "actions/workflows/(\d+)/runs") {
+        `$bare = Join-Path (Split-Path -Parent `$PSScriptRoot) "remote_origin"
+        `$ref = @(& git -C `$bare for-each-ref --format='%(refname:short)' refs/heads/crucible-ci/)
+        `$runBranch = if (`$ref.Count -gt 0) { [string]`$ref[0] } else { "master" }
+        `$shaFromQuery = ((`$endpoint -split 'head_sha=')[1] -split '&')[0]
+        `$runEvent = 'push'
+        if (`$Mode -eq 'wrong-staging-branch') { `$runBranch = 'another-branch' }
+        if (`$Mode -eq 'post-push-dispatch' -and `$runBranch -eq 'master') {
+            `$runEvent = 'workflow_dispatch'
+        }
+        function Write-Output {
+            param(`$Value)
+            if (`$Value -is [string] -and `$Value -match '"workflow_runs"') {
+                `$identity = '"head_branch":"' + `$runBranch + '","head_sha":"' + `$shaFromQuery +
+                    '","event":"' + `$runEvent + '",'
+                `$Value = `$Value -replace '\{"id":', ('{' + `$identity + '"id":')
+            }
+            Microsoft.PowerShell.Utility\Write-Output `$Value
+        }
+        if (`$Mode -in @('scope-red-green', 'scope-red-only')) {
+            `$red = '{"id":202,"status":"completed","conclusion":"failure",' +
+                '"head_branch":"other","head_sha":"' + `$shaFromQuery + '","event":"pull_request"}'
+            `$green = if (`$Mode -eq 'scope-red-green') {
+                ',{"id":201,"status":"completed","conclusion":"success","head_branch":"' +
+                    `$runBranch + '","head_sha":"' + `$shaFromQuery + '","event":"push"}'
+            } else { '' }
+            Microsoft.PowerShell.Utility\Write-Output ('{"total_count":' + `$(if (`$green) { 2 } else { 1 }) + ',"workflow_runs":[' + `$red + `$green + ']}')
+            exit 0
+        }
         if (`$Mode -eq "api-error" -or `$Mode -eq "404") {
             Write-Output "HTTP 404: Not Found"
             exit 1
         }
-        if (`$Mode -eq "green") { Write-Output '{"total_count":1,"workflow_runs":[{"id":201,"status":"completed","conclusion":"success","name":"CI"}]}' }
+        if (`$Mode -in @("item440-green", "item440-timeout", "item443-unrelated")) {
+            `$repo = Split-Path -Parent `$PSScriptRoot
+            `$repo = Join-Path `$repo "local_repo"
+            `$a = (& git -C `$repo rev-parse master).Trim()
+            `$a | Set-Content (Join-Path `$PSScriptRoot "a.txt")
+            if (`$Mode -eq "item443-unrelated") {
+                & git -C `$repo reset --hard 'master^' 2>`$null | Out-Null
+            } else {
+                & git -C `$repo commit --allow-empty -m "advance during watch" 2>`$null | Out-Null
+            }
+            if (`$LASTEXITCODE -ne 0) { exit 1 }
+            (& git -C `$repo rev-parse master).Trim() |
+                Set-Content (Join-Path `$PSScriptRoot "b.txt")
+            if (`$Mode -in @("item440-green", "item443-unrelated")) {
+                Write-Output '{"total_count":1,"workflow_runs":[{"id":201,"status":"completed","conclusion":"success","name":"CI"}]}'
+            } else {
+                Write-Output '{"total_count":1,"workflow_runs":[{"id":203,"status":"in_progress","conclusion":null,"name":"CI"}]}'
+            }
+        }
+        if (`$Mode -eq "item440-visible-staging") {
+            `$runsFile = Join-Path `$PSScriptRoot "runs_count.txt"
+            `$count = 0
+            if (Test-Path `$runsFile) { `$count = [int](Get-Content `$runsFile -Raw) }
+            `$count++
+            `$count | Set-Content `$runsFile
+            `$repo = Join-Path (Split-Path -Parent `$PSScriptRoot) "local_repo"
+            `$sha = (& git -C `$repo rev-parse master).Trim()
+            `$runs = @(@{ id = 201; status = 'completed'; conclusion = 'success'; name = 'CI'
+                head_branch = 'crucible-ci/I440-POSTB'; head_sha = `$sha; event = 'push' })
+            if (`$count -ge 4) {
+                `$runs += @{ id = 202; status = 'completed'; conclusion = 'failure'; name = 'CI'
+                    head_branch = 'master'; head_sha = `$sha; event = 'push' }
+            }
+            @{ total_count = `$runs.Count; workflow_runs = `$runs } | ConvertTo-Json -Depth 5 -Compress
+        }
+        if (`$Mode -eq "item440-delayed-red") {
+            `$runsFile = Join-Path `$PSScriptRoot "runs_count.txt"
+            `$count = 0
+            if (Test-Path `$runsFile) { `$count = [int](Get-Content `$runsFile -Raw) }
+            `$count++
+            `$count | Set-Content `$runsFile
+            if (`$count -eq 1) {
+                Write-Output '{"total_count":1,"workflow_runs":[{"id":201,"status":"completed","conclusion":"success","name":"CI"}]}'
+            } elseif (`$count -le 3) {
+                Write-Output '{"total_count":0,"workflow_runs":[]}'
+            } else {
+                Write-Output '{"total_count":1,"workflow_runs":[{"id":202,"status":"completed","conclusion":"failure","name":"CI"}]}'
+            }
+        }
+        if (`$Mode -in @("green", "remote-mismatch", "wrong-staging-branch", "post-push-dispatch", "incomplete-jobs")) {
+            Write-Output '{"total_count":1,"workflow_runs":[{"id":201,"status":"completed","conclusion":"success","name":"CI"}]}'
+        }
         if (`$Mode -eq "red") { Write-Output '{"total_count":1,"workflow_runs":[{"id":202,"status":"completed","conclusion":"failure","name":"CI"}]}' }
         if (`$Mode -eq "pending") { Write-Output '{"total_count":1,"workflow_runs":[{"id":203,"status":"in_progress","conclusion":null,"name":"CI"}]}' }
         if (`$Mode -eq "post-push-red") {
@@ -131,27 +230,39 @@ if (`$verb -eq "api repos" -or (`$args.Count -ge 1 -and `$args[0] -eq "api")) {
                 Write-Output '{"total_count":1,"workflow_runs":[{"id":202,"status":"completed","conclusion":"failure","name":"CI"}]}'
             }
         }
+        if (`$Mode -eq "post-push-timeout") {
+            if (`$runBranch -eq "master") {
+                Write-Output '{"total_count":1,"workflow_runs":[{"id":203,"status":"in_progress","conclusion":null}]}'
+            } else {
+                Write-Output '{"total_count":1,"workflow_runs":[{"id":201,"status":"completed","conclusion":"success"}]}'
+            }
+        }
         if (`$Mode -eq "post-push-missing-jobs") {
             Write-Output '{"total_count":1,"workflow_runs":[{"id":201,"status":"completed","conclusion":"success","name":"CI"}]}'
         }
         exit 0
     }
     if (`$endpoint -match "actions/runs/(\d+)/jobs") {
+        if (`$Mode -eq 'incomplete-jobs') {
+            if (`$endpoint -match 'page=2') { Write-Output '{"total_count":2,"jobs":[]}'; exit 0 }
+            Write-Output '{"total_count":2,"jobs":[{"id":1,"name":"windows-ci","conclusion":"success"}]}'
+            exit 0
+        }
         if (`$Mode -eq "api-error" -or `$Mode -eq "404") {
             Write-Output "HTTP 404: Not Found"
             exit 1
         }
         if (`$Mode -eq "red") {
-            Write-Output '{"total_count":1,"jobs":[{"name":"windows-ci","conclusion":"failure"}]}'
+            Write-Output '{"total_count":1,"jobs":[{"id":1,"name":"windows-ci","conclusion":"failure"}]}'
             exit 0
         }
         if (`$Mode -eq "post-push-red") {
             `$runId = `$Matches[1]
             if (`$runId -eq "202") {
-                Write-Output '{"total_count":1,"jobs":[{"name":"windows-ci","conclusion":"failure"}]}'
+                Write-Output '{"total_count":1,"jobs":[{"id":1,"name":"windows-ci","conclusion":"failure"}]}'
                 exit 0
             }
-            Write-Output '{"total_count":1,"jobs":[{"name":"windows-ci","conclusion":"success"}]}'
+            Write-Output '{"total_count":1,"jobs":[{"id":1,"name":"windows-ci","conclusion":"success"}]}'
             exit 0
         }
         if (`$Mode -eq "post-push-missing-jobs") {
@@ -163,13 +274,13 @@ if (`$verb -eq "api repos" -or (`$args.Count -ge 1 -and `$args[0] -eq "api")) {
             `$count++
             `$count | Set-Content `$jobsFile
             if (`$count -eq 1) {
-                Write-Output '{"total_count":1,"jobs":[{"name":"coverage-windows","conclusion":"success"}]}'
+                Write-Output '{"total_count":1,"jobs":[{"id":1,"name":"coverage-windows","conclusion":"success"}]}'
             } else {
-                Write-Output '{"total_count":1,"jobs":[{"name":"other-job","conclusion":"success"}]}'
+                Write-Output '{"total_count":1,"jobs":[{"id":1,"name":"other-job","conclusion":"success"}]}'
             }
             exit 0
         }
-        Write-Output '{"total_count":1,"jobs":[{"name":"windows-ci","conclusion":"success"}]}'
+        Write-Output '{"total_count":1,"jobs":[{"id":1,"name":"windows-ci","conclusion":"success"}]}'
         exit 0
     }
 }
@@ -180,7 +291,7 @@ if (`$verb -eq "run list") {
     exit 0
 }
 if (`$verb -eq "run view") {
-    Write-Output '{"jobs":[{"name":"windows-ci","conclusion":"failure"}]}'
+    Write-Output '{"total_count":1,"jobs":[{"id":1,"name":"windows-ci","conclusion":"failure"}]}'
     exit 0
 }
 exit 1
@@ -188,11 +299,11 @@ exit 1
 
     $hostCmd = Get-RunningPowerShellCommand
     if (Test-PlatformIsWindows) {
-        $path = Join-Path $Dir "gh.cmd"
+        # The .ps1 shim runs in-process on Windows, preserving query strings containing &.
+        $path = Join-Path $Dir "gh.ps1"
         @(
-            '@echo off',
-            ('"' + $hostCmd + '" -NoProfile -ExecutionPolicy Bypass -File "%~dp0gh-impl.ps1" %*'),
-            'exit /b %errorlevel%'
+            '& (Join-Path $PSScriptRoot "gh-impl.ps1") @args',
+            'exit $LASTEXITCODE'
         ) | Set-Content -LiteralPath $path -Encoding ASCII
     } else {
         $path = Join-Path $Dir "gh"
@@ -264,6 +375,8 @@ review:
   auto_push: true
   require_green_ci: true
   ci_timeout_minutes: 1
+  ci_no_runs_grace_minutes: 0
+  ci_poll_seconds: 1
 "@
     $configYaml | Set-Content -LiteralPath (Join-Path $configDir "config.yaml") -Encoding UTF8
 
@@ -278,10 +391,11 @@ function Invoke-CiGateCase {
         [Parameter(Mandatory=$true)]$Case,
         [Parameter(Mandatory=$true)][string]$TaskId,
         [switch]$OmitLogFile,
-        [string]$PwshDecoyDir = ""
+        [string]$PwshDecoyDir = "",
+        [string]$FixtureLib = ""
     )
     $scriptPath = Join-Path (Split-Path -Parent $Case.LocalRepo) ("run-" + $TaskId + ".ps1")
-    $libPath = $CRUCIBLE_LIB.Replace("'", "''")
+    $libPath = if ($FixtureLib) { $FixtureLib.Replace("'", "''") } else { $CRUCIBLE_LIB.Replace("'", "''") }
     $localRepo = $Case.LocalRepo.Replace("'", "''")
     $sessionDir = $Case.SessionDir.Replace("'", "''")
     $logFile = (Join-Path $Case.SessionDir ($TaskId + "/pipeline.log.jsonl")).Replace("'", "''")
@@ -812,7 +926,7 @@ try {
         Assert-Result -Name "D37: push landed on origin" -Condition ($behindCommits.Count -eq 0) -FailureMessage "origin/master did not catch up"
 
         # Test Case 4: Failing push (invalid remote / remote ref)
-        git -C $localRepo remote set-url origin "https://example.invalid/repo.git"
+        git -C $localRepo remote set-url origin (Join-Path $caseRoot "missing-origin.git")
         Reset-PendingFiles
         Write-FinalizedBacklogFixture -ProjectRoot $localRepo -TaskId 'F-100'
         $scriptFailedPush = @"
@@ -2486,6 +2600,361 @@ try {
         Assert-Result -Name "f3 staging push fail master tip unchanged on real origin" -Condition ($postMergeOriginSha -eq $preMergeSha) -FailureMessage ("expected origin master tip $preMergeSha, got $postMergeOriginSha")
     }
 
+    foreach ($mode in @("green", "timeout")) {
+        $results += Run-Test -Name "440: $mode evidence cannot publish an advanced branch" -Body {
+            $ErrorActionPreference = "Continue"
+            $taskId = "I440-$mode"
+            $caseRoot = Join-Path $tempRoot $taskId
+            $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+            $originRepo = Join-Path $caseRoot "remote_origin"
+            $before = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+            if ($mode -eq "timeout") {
+                $configPath = Join-Path $case.LocalRepo ".crucible/config.yaml"
+                $config = (Get-Content $configPath -Raw) -replace "ci_timeout_minutes: 1", "ci_timeout_minutes: 0"
+                Set-Content $configPath $config -Encoding UTF8
+            }
+            $binDir = Join-Path $caseRoot "bin"
+            New-FakeGhForGate -Dir $binDir -Mode "item440-$mode" | Out-Null
+            $oldPath = $env:PATH
+            try {
+                $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+                $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+            } finally { $env:PATH = $oldPath }
+            $a = (Get-Content (Join-Path $binDir "a.txt") -Raw).Trim()
+            $b = (Get-Content (Join-Path $binDir "b.txt") -Raw).Trim()
+            $remote = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+            $staging = @(Invoke-ExternalCommand -AsLines {
+                git -C $originRepo rev-parse --verify "refs/heads/crucible-ci/$taskId" 2>$null
+            })
+            $events = @(Get-ChildItem $case.SessionDir -Filter "*.jsonl" -Recurse |
+                ForEach-Object { Get-Content $_.FullName } | Where-Object { $_ -match '"event"' })
+            Write-Host "440 evidence: before=$before A=$a B=$b origin=$remote staging=$staging exit=$($result.ExitCode)"
+            Write-Host "440 output: $($result.Output)"
+            Write-Host "440 events: $($events -join ' | ')"
+            Assert-Result "440 branch advanced" ($a -ne $b) "fixture did not advance master"
+            Assert-Result "440 $mode verified A" ($result.Output -match [regex]::Escape($a)) $result.Output
+            $safe = ($remote -eq $a) -or
+                ($remote -eq $before -and $result.ExitCode -ne 0 -and $result.Output -match 'ERROR|refus')
+            Assert-Result "440 $mode never publishes B" $safe `
+                "A=$a B=$b origin=$remote exit=$($result.ExitCode); $($result.Output)"
+            Assert-Result "443 $mode publishes A" ($remote -eq $a -and $result.ExitCode -eq 0) `
+                "A=$a B=$b origin=$remote exit=$($result.ExitCode); $($result.Output)"
+            Assert-Result "443 $mode reports unpublished commits" `
+                ($result.Output -match 'later commits; they stay unpublished') $result.Output
+        }
+    }
+
+    $results += Run-Test -Name "443: unrelated local primary blocks publication" -Body {
+        $taskId = "I443-UNRELATED"
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $originRepo = Join-Path $caseRoot "remote_origin"
+        $before = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        $binDir = Join-Path $caseRoot "bin"
+        New-FakeGhForGate -Dir $binDir -Mode "item443-unrelated" | Out-Null
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+        } finally { $env:PATH = $oldPath }
+        $a = (Get-Content (Join-Path $binDir "a.txt") -Raw).Trim()
+        $tip = (Get-Content (Join-Path $binDir "b.txt") -Raw).Trim()
+        $remote = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        $staging = @(Invoke-ExternalCommand -AsLines {
+            git -C $originRepo rev-parse --verify "refs/heads/crucible-ci/$taskId" 2>$null
+        })
+        $events = @(Get-ChildItem $case.SessionDir -Filter "*.jsonl" -Recurse |
+            ForEach-Object { Get-Content $_.FullName })
+        Assert-Result "443 unrelated exits nonzero" ($result.ExitCode -ne 0) $result.Output
+        Assert-Result "443 unrelated leaves origin unchanged" ($remote -eq $before) $result.Output
+        Assert-Result "443 unrelated names both commits" `
+            ($result.Output.Contains($a) -and $result.Output.Contains($tip)) $result.Output
+        Assert-Result "443 unrelated removes staging" ($staging.Count -eq 0) ($staging -join ',')
+        Assert-Result "443 unrelated logs blocked event" `
+            (@($events | Where-Object { $_ -match '"event":"ci_publication_blocked"' }).Count -gt 0) `
+            ($events -join "`n")
+    }
+
+    $results += Run-Test -Name "443: verify the push destination" -Body {
+        $taskId = "I443-PUSH-URL"
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $binDir = Join-Path $caseRoot "bin"
+        New-FakeGhForGate -Dir $binDir -Mode "green" | Out-Null
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+        } finally { $env:PATH = $oldPath }
+        $queried = (Get-Content (Join-Path $binDir "ls-remote-url.txt") -Raw).Trim()
+        $pushUrl = (Invoke-ExternalCommand -AsLines { git -C $case.LocalRepo remote get-url --push origin }).Trim()
+        $fetchUrl = (Invoke-ExternalCommand -AsLines { git -C $case.LocalRepo remote get-url origin }).Trim()
+        Assert-Result "443 distinct URLs" ($pushUrl -ne $fetchUrl) "push=$pushUrl fetch=$fetchUrl"
+        Assert-Result "443 queries push URL" ($queried -eq $pushUrl) "queried=$queried push=$pushUrl"
+        Assert-Result "443 push URL verifies successfully" ($result.ExitCode -eq 0) $result.Output
+    }
+
+    $results += Run-Test -Name "443: multiple push URLs cannot be verified" -Body {
+        $taskId = "I443-MULTI-URL"
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $pushUrl = (Invoke-ExternalCommand -AsLines { git -C $case.LocalRepo remote get-url --push origin }).Trim()
+        git -C $case.LocalRepo remote set-url --add --push origin $pushUrl
+        $binDir = Join-Path $caseRoot "bin"
+        New-FakeGhForGate -Dir $binDir -Mode "green" | Out-Null
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+        } finally { $env:PATH = $oldPath }
+        $sha = (Invoke-ExternalCommand -AsLines { git -C (Join-Path $caseRoot 'remote_origin') rev-parse master }).Trim()
+        Assert-Result "443 multiple push URLs exit 1" ($result.ExitCode -eq 1) $result.Output
+        $diagnostic = "origin has 2 push URLs; cannot verify publication of $sha; " +
+            "$sha may already be published"
+        Assert-Result "443 multiple push URLs diagnostic" ($result.Output.Contains($diagnostic)) `
+            $result.Output
+    }
+
+    $results += Run-Test -Name "443: mismatched remote ref blocks publication" -Body {
+        $taskId = "I443-MISMATCH"
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $binDir = Join-Path $caseRoot "bin"
+        New-FakeGhForGate -Dir $binDir -Mode "remote-mismatch" | Out-Null
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+        } finally { $env:PATH = $oldPath }
+        $sha = (Invoke-ExternalCommand -AsLines { git -C (Join-Path $caseRoot 'remote_origin') rev-parse master }).Trim()
+        $events = @(Get-ChildItem $case.SessionDir -Filter "*.jsonl" -Recurse |
+            ForEach-Object { Get-Content $_.FullName })
+        Assert-Result "443 mismatch exits 1" ($result.ExitCode -eq 1) $result.Output
+        Assert-Result "443 mismatch warns commit may be published" `
+            ($result.Output.Contains($sha) -and $result.Output -match 'may already be published' -and
+                $result.Output -match '0000000000000000000000000000000000000001') $result.Output
+        Assert-Result "443 mismatch logs blocked event" `
+            (@($events | Where-Object { $_ -match '"event":"ci_publication_blocked"' }).Count -gt 0) `
+            ($events -join "`n")
+    }
+
+    $results += Run-Test -Name "444: staging watch ignores another branch" -Body {
+        $taskId = "I444-STAGING-BRANCH"
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $originRepo = Join-Path $caseRoot 'remote_origin'
+        $before = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        $binDir = Join-Path $caseRoot "bin"
+        New-FakeGhForGate -Dir $binDir -Mode "wrong-staging-branch" | Out-Null
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+        } finally { $env:PATH = $oldPath }
+        Assert-Result "444 staging ignores other branch" `
+            ($result.Output -match 'STATUS=NO_RUNS' -and $result.Output -notmatch 'STATUS=GREEN') `
+            $result.Output
+        Assert-Result "444 staging no runs remains advisory" ($result.ExitCode -eq 0) $result.Output
+        $local = (Invoke-ExternalCommand -AsLines { git -C $case.LocalRepo rev-parse master }).Trim()
+        $remote = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        Assert-Result '444 advisory publishes the accepted commit' `
+            ($remote -eq $local -and $remote -ne $before) "before=$before local=$local remote=$remote"
+    }
+
+    $results += Run-Test -Name '460: incomplete workflow page withholds primary publication' -Body {
+        $taskId = 'I460-PAGES'
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $originRepo = Join-Path $caseRoot 'remote_origin'
+        $before = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        $binDir = Join-Path $caseRoot 'bin'
+        New-FakeGhForGate -Dir $binDir -Mode 'incomplete-workflows' | Out-Null
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+        } finally { $env:PATH = $oldPath }
+        $remote = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        Assert-Result 'incomplete page blocks gate' ($result.ExitCode -eq 1 -and $result.Output -match 'STATUS=API_ERROR') $result.Output
+        Assert-Result 'incomplete page leaves primary unchanged' ($remote -eq $before) "before=$before remote=$remote"
+    }
+
+    $results += Run-Test -Name '460: incomplete jobs page withholds primary publication' -Body {
+        $taskId = 'I460-JOBS'
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $configPath = Join-Path $case.LocalRepo '.crucible/config.yaml'
+        $config = [IO.File]::ReadAllText($configPath).Replace('ci_timeout_minutes: 1', 'ci_timeout_minutes: 0')
+        [IO.File]::WriteAllText($configPath, $config + "`n  ci_required_checks: windows-ci`n")
+        $originRepo = Join-Path $caseRoot 'remote_origin'
+        $before = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        $binDir = Join-Path $caseRoot 'bin'
+        New-FakeGhForGate -Dir $binDir -Mode 'incomplete-jobs' | Out-Null
+        $fixturePs = Join-Path $caseRoot 'framework'
+        New-Item -ItemType Directory -Path $fixturePs -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $REPO_ROOT 'powershell/lib') -Destination $fixturePs -Recurse
+        Copy-Item -LiteralPath $CRUCIBLE_LIB -Destination $fixturePs
+        $watchPath = Join-Path $fixturePs 'watch-adopter-ci.ps1'
+        $watchText = [IO.File]::ReadAllText((Join-Path $REPO_ROOT 'powershell/watch-adopter-ci.ps1'))
+        $reworded = $watchText.Replace('could not read jobs for run:', 'job page unavailable for run:')
+        Assert-Result 'fixture rewords watcher detail' ($reworded -cne $watchText) 'watcher detail anchor missing'
+        [IO.File]::WriteAllText($watchPath, $reworded, [Text.UTF8Encoding]::new($false))
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId -FixtureLib (Join-Path $fixturePs 'crucible-lib.ps1')
+        } finally { $env:PATH = $oldPath }
+        $remote = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        Assert-Result 'incomplete jobs blocks gate' ($result.ExitCode -eq 1 -and $result.Output -match 'exit code 6') $result.Output
+        Assert-Result 'incomplete jobs leaves primary unchanged' ($remote -eq $before) "before=$before remote=$remote"
+    }
+
+    foreach ($mode in @('scope-red-green', 'scope-red-only')) {
+        $results += Run-Test -Name "444: staging blocks $mode" -Body {
+            $taskId = "I444-$mode"
+            $caseRoot = Join-Path $tempRoot $taskId
+            $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+            $originRepo = Join-Path $caseRoot 'remote_origin'
+            $before = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+            $binDir = Join-Path $caseRoot 'bin'
+            New-FakeGhForGate -Dir $binDir -Mode $mode | Out-Null
+            $oldPath = $env:PATH
+            try {
+                $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+                $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+            } finally { $env:PATH = $oldPath }
+            $remote = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+            Assert-Result "$mode reports red" `
+                ($result.ExitCode -eq 1 -and $result.Output -match 'STATUS=RED') $result.Output
+            Assert-Result "$mode leaves origin unchanged" ($remote -eq $before) "before=$before remote=$remote"
+        }
+    }
+
+    $results += Run-Test -Name "444: post-push watch ignores workflow dispatch" -Body {
+        $taskId = "I444-DISPATCH"
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $configPath = Join-Path $case.LocalRepo ".crucible/config.yaml"
+        Add-Content $configPath "`n  ci_post_push_watch: true" -Encoding UTF8
+        $binDir = Join-Path $caseRoot "bin"
+        New-FakeGhForGate -Dir $binDir -Mode "post-push-dispatch" | Out-Null
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+        } finally { $env:PATH = $oldPath }
+        $postOutput = ($result.Output -split 'Watching origin CI post-push on master', 2)[-1]
+        $events = @(Get-ChildItem $case.SessionDir -Filter "*.jsonl" -Recurse |
+            ForEach-Object { Get-Content $_.FullName })
+        Assert-Result "444 staging is green" ($result.Output -match 'STATUS=GREEN') $result.Output
+        Assert-Result "444 dispatch is not post-push green" `
+            ($postOutput -match 'STATUS=NO_RUNS' -and $postOutput -notmatch 'STATUS=GREEN') $postOutput
+        Assert-Result "444 dispatch logs unconfirmed" `
+            (@($events | Where-Object { $_ -match '"event":"post_push_ci_unconfirmed"' }).Count -gt 0) `
+            ($events -join "`n")
+        Assert-Result "444 dispatch remains advisory" ($result.ExitCode -eq 0) $result.Output
+    }
+
+    $results += Run-Test -Name "444: post-push timeout logs a warning" -Body {
+        $taskId = "I444-TIMEOUT"
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $configPath = Join-Path $case.LocalRepo ".crucible/config.yaml"
+        $config = (Get-Content $configPath -Raw) -replace "ci_timeout_minutes: 1", "ci_timeout_minutes: 0"
+        Set-Content $configPath ($config + "`n  ci_post_push_watch: true") -Encoding UTF8
+        $binDir = Join-Path $caseRoot "bin"
+        New-FakeGhForGate -Dir $binDir -Mode "post-push-timeout" | Out-Null
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+        } finally { $env:PATH = $oldPath }
+        $events = @(Get-ChildItem $case.SessionDir -Filter "*.jsonl" -Recurse |
+            ForEach-Object { Get-Content $_.FullName })
+        Assert-Result "444 timeout status" ($result.Output -match 'STATUS=POST_PUSH_UNCONFIRMED') $result.Output
+        Assert-Result "444 timeout warning event" `
+            (@($events | Where-Object { $_ -match '"event":"post_push_ci_unconfirmed"' -and
+                $_ -match '"outcome":"warning"' }).Count -gt 0) ($events -join "`n")
+        Assert-Result "444 timeout remains advisory" ($result.ExitCode -eq 0) $result.Output
+    }
+
+    $results += Run-Test -Name "440: delayed primary run is reported red" -Body {
+        $ErrorActionPreference = "Continue"
+        $taskId = "I440-POST"
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $originRepo = Join-Path $caseRoot "remote_origin"
+        $before = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        $configPath = Join-Path $case.LocalRepo ".crucible/config.yaml"
+        $config = (Get-Content $configPath -Raw) -replace "ci_no_runs_grace_minutes: 0", "ci_no_runs_grace_minutes: 1"
+        Set-Content $configPath ($config + "`n  ci_post_push_watch: true") -Encoding UTF8
+        $binDir = Join-Path $caseRoot "bin"
+        New-FakeGhForGate -Dir $binDir -Mode "item440-delayed-red" | Out-Null
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+        } finally { $env:PATH = $oldPath }
+        $a = (Invoke-ExternalCommand -AsLines { git -C $case.LocalRepo rev-parse master }).Trim()
+        $remote = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        $staging = @(Invoke-ExternalCommand -AsLines {
+            git -C $originRepo rev-parse --verify "refs/heads/crucible-ci/$taskId" 2>$null
+        })
+        $events = @(Get-ChildItem $case.SessionDir -Filter "*.jsonl" -Recurse |
+            ForEach-Object { Get-Content $_.FullName } | Where-Object { $_ -match '"event"' })
+        $polls = [int](Get-Content (Join-Path $binDir "runs_count.txt") -Raw)
+        Write-Host "440 evidence: before=$before A=$a origin=$remote staging=$staging exit=$($result.ExitCode) polls=$polls"
+        Write-Host "440 output: $($result.Output)"
+        Write-Host "440 events: $($events -join ' | ')"
+        Assert-Result "440 staged green" ($result.Output -match 'STATUS=GREEN') $result.Output
+        Assert-Result "440 delayed polls occurred" ($polls -ge 4) "polls=$polls"
+        Assert-Result "440 primary published A" ($remote -eq $a) "A=$a origin=$remote"
+        Assert-Result "440 post watch red" ($result.Output -match 'STATUS=RED') $result.Output
+        Assert-Result "440 post push red status" ($result.Output -match 'STATUS=POST_PUSH_RED') $result.Output
+        Assert-Result "440 warning exit" ($result.ExitCode -eq 0) $result.Output
+        Assert-Result "440 red event" (@($events | Where-Object { $_ -match '"event":"post_push_ci_red"' }).Count -ge 1) `
+            ($events -join "`n")
+    }
+
+    $results += Run-Test -Name "440: visible staging success cannot stand in for primary CI" -Body {
+        $ErrorActionPreference = "Continue"
+        $taskId = "I440-POSTB"
+        $caseRoot = Join-Path $tempRoot $taskId
+        $case = New-CiGateCase -CaseRoot $caseRoot -TaskId $taskId
+        $originRepo = Join-Path $caseRoot "remote_origin"
+        $before = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        $configPath = Join-Path $case.LocalRepo ".crucible/config.yaml"
+        $config = (Get-Content $configPath -Raw) -replace "ci_no_runs_grace_minutes: 0", "ci_no_runs_grace_minutes: 1"
+        Set-Content $configPath ($config + "`n  ci_post_push_watch: true") -Encoding UTF8
+        $binDir = Join-Path $caseRoot "bin"
+        New-FakeGhForGate -Dir $binDir -Mode "item440-visible-staging" | Out-Null
+        $oldPath = $env:PATH
+        try {
+            $env:PATH = $binDir + [IO.Path]::PathSeparator + $oldPath
+            $result = Invoke-CiGateCase -Case $case -TaskId $taskId
+        } finally { $env:PATH = $oldPath }
+        $a = (Invoke-ExternalCommand -AsLines { git -C $case.LocalRepo rev-parse master }).Trim()
+        $remote = (Invoke-ExternalCommand -AsLines { git -C $originRepo rev-parse master }).Trim()
+        $events = @(Get-ChildItem $case.SessionDir -Filter "*.jsonl" -Recurse |
+            ForEach-Object { Get-Content $_.FullName } | Where-Object { $_ -match '"event"' })
+        $polls = [int](Get-Content (Join-Path $binDir "runs_count.txt") -Raw)
+        $postOutput = ($result.Output -split 'Watching origin CI post-push on master', 2)[-1]
+        Write-Host "440 2b evidence: before=$before A=$a origin=$remote exit=$($result.ExitCode) polls=$polls"
+        Write-Host "440 2b output: $($result.Output)"
+        Write-Host "440 2b events: $($events -join ' | ')"
+        Assert-Result "440 2b staged green" ($result.Output -match 'STATUS=GREEN') $result.Output
+        Assert-Result "440 2b primary published A" ($remote -eq $a) "A=$a origin=$remote"
+        Assert-Result "440 2b post watch cannot use staging green" `
+            ($postOutput -notmatch 'STATUS=GREEN') "polls=$polls; post output: $postOutput"
+        Assert-Result "440 2b waits for primary run" ($polls -ge 4) "polls=$polls"
+        Assert-Result "440 2b post watch red" ($postOutput -match 'STATUS=RED') $postOutput
+        Assert-Result "440 2b post push red status" ($postOutput -match 'STATUS=POST_PUSH_RED') $postOutput
+        Assert-Result "440 2b warning exit" ($result.ExitCode -eq 0) $result.Output
+        Assert-Result "440 2b red event" `
+            (@($events | Where-Object { $_ -match '"event":"post_push_ci_red"' }).Count -ge 1) `
+            ($events -join "`n")
+    }
+
     $results += Run-Test -Name "F3: MISSING_REQUIRED_JOBS withholds master push and deletes staging ref" -Body {
         $ErrorActionPreference = "Continue"
         $caseRoot = Join-Path $tempRoot "f3-ci-missing-jobs"
@@ -2680,8 +3149,48 @@ review:
         }
     }
 
-    foreach ($key in @("ci_timeout_minutes", "ci_queued_grace_minutes")) {
-        foreach ($bad in @("twenty", "-5", "1.5", "2147483648")) {
+    $results += Run-Test -Name "CI watcher forwards configured timing to both watches" -Body {
+        $root = Join-Path $tempRoot "watch-timing-pin"
+        New-Item -ItemType Directory -Path (Join-Path $root ".crucible") -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $root ".crucible/config.yaml"), "review:`n  ci_no_runs_grace_minutes: 4`n  ci_poll_seconds: 3`n")
+        $config = Get-HumanGateAcceptConfig -ProjectRoot $root
+        $ciTimeoutMinutes = $config.CiTimeoutMinutes
+        $ciQueuedGraceMinutes = $config.CiQueuedGraceMinutes
+        $ciNoRunsGraceMinutes = $config.CiNoRunsGraceMinutes
+        $ciPollSeconds = $config.CiPollSeconds
+        $mergedSha = "fixture-sha"
+        $ProjectRoot = $root
+        $watchScript = "fixture-watcher"
+        $stagingBranch = "fixture-staging"
+        $PrimaryBranch = "fixture-primary"
+        $source = [IO.File]::ReadAllText((Join-Path $REPO_ROOT "powershell/lib/crucible-gates-human.ps1"))
+        $assignment = [regex]::Match($source, '(?m)^\s*\$watchCmdArgs = @\([^\r\n]+').Value
+        $stagingCall = [regex]::Match($source, '(?m)^\s*\$ciOutput = @\(&[^\r\n]+').Value
+        $postCall = [regex]::Match($source, '(?m)^\s*\$postPushOutput = @\(&[^\r\n]+').Value
+        $watchLineCounts = @('(?m)^\s*\$watchCmdArgs\s*=\s', '(?m)^\s*\$ciOutput = @\(&', '(?m)^\s*\$postPushOutput = @\(&') | ForEach-Object { [regex]::Matches($source, $_).Count }
+        Assert-Result "watcher argument assignment and calls found once each" ($assignment -and $stagingCall -and $postCall -and $watchLineCounts[0] -eq 1 -and $watchLineCounts[1] -eq 1 -and $watchLineCounts[2] -eq 1) ("Expected one watcher args assignment and one of each call; got counts " + ($watchLineCounts -join ","))
+        $script:timingWatchCalls = @()
+        function Get-RunningPowerShellCommand { return "Invoke-TimingWatchCapture" }
+        function Invoke-TimingWatchCapture { $script:timingWatchCalls += ,@($args) }
+        Invoke-Expression ($assignment, $stagingCall, $postCall -join "`n")
+        Assert-Result "both watcher invocations captured" ($script:timingWatchCalls.Count -eq 2) "Expected two watcher calls"
+        foreach ($index in 0..1) {
+            $call = $script:timingWatchCalls[$index]
+            $label = if ($index -eq 0) { "staging" } else { "post-push" }
+            $branch = if ($index -eq 0) { $stagingBranch } else { $PrimaryBranch }
+            $branchIndex = [array]::IndexOf($call, "-Branch")
+            $graceIndex = [array]::IndexOf($call, "-NoRunsGraceMinutes")
+            $pollIndex = [array]::IndexOf($call, "-PollSeconds")
+            Assert-Result "$label watcher branch" ($branchIndex -ge 0 -and $call[$branchIndex + 1] -eq $branch) ($call -join " ")
+            Assert-Result "$label watcher forwards no-runs grace" ($graceIndex -ge 0 -and $call[$graceIndex + 1] -eq 4) ($call -join " ")
+            Assert-Result "$label watcher forwards poll seconds" ($pollIndex -ge 0 -and $call[$pollIndex + 1] -eq 3) ($call -join " ")
+        }
+    }
+
+    foreach ($key in @("ci_timeout_minutes", "ci_queued_grace_minutes", "ci_no_runs_grace_minutes", "ci_poll_seconds")) {
+        $badValues = @("twenty", "-5", "1.5", "2147483648")
+        if ($key -eq "ci_poll_seconds") { $badValues += "0" }
+        foreach ($bad in $badValues) {
             $results += Run-Test -Name "Accept config refuses review.$key value $bad" -Body {
                 $root = Join-Path $tempRoot "invalid-accept-config"
                 New-Item -ItemType Directory -Path (Join-Path $root ".crucible") -Force | Out-Null
@@ -2705,6 +3214,8 @@ review:
         Assert-Result -Name "require_green_ci defaults off" -Condition ($defaults.RequireGreenCi -eq $false) -FailureMessage ("got " + $defaults.RequireGreenCi)
         Assert-Result -Name "ci_timeout_minutes defaults to 20" -Condition ($defaults.CiTimeoutMinutes -eq 20) -FailureMessage ("got " + $defaults.CiTimeoutMinutes)
         Assert-Result -Name "ci_queued_grace_minutes defaults to 15" -Condition ($defaults.CiQueuedGraceMinutes -eq 15) -FailureMessage ("got " + $defaults.CiQueuedGraceMinutes)
+        Assert-Result -Name "ci_no_runs_grace_minutes defaults to 2" -Condition ($defaults.CiNoRunsGraceMinutes -eq 2) -FailureMessage ("got " + $defaults.CiNoRunsGraceMinutes)
+        Assert-Result -Name "ci_poll_seconds defaults to 10" -Condition ($defaults.CiPollSeconds -eq 10) -FailureMessage ("got " + $defaults.CiPollSeconds)
         Assert-Result -Name "ci_required_checks defaults to none" -Condition ([string]::IsNullOrEmpty($defaults.CiRequiredChecks)) -FailureMessage ("got " + $defaults.CiRequiredChecks)
         Assert-Result -Name "ci_post_push_watch defaults off" -Condition ($defaults.CiPostPushWatch -eq $false) -FailureMessage ("got " + $defaults.CiPostPushWatch)
 
@@ -2721,6 +3232,8 @@ review:
   require_green_ci: true
   ci_timeout_minutes: 7
   ci_queued_grace_minutes: 0
+  ci_no_runs_grace_minutes: 0
+  ci_poll_seconds: 3
   ci_required_checks: "build"
   ci_post_push_watch: true
 "@
@@ -2730,6 +3243,8 @@ review:
         Assert-Result -Name "require_green_ci true is read" -Condition ($values.RequireGreenCi -eq $true) -FailureMessage ("got " + $values.RequireGreenCi)
         Assert-Result -Name "ci_timeout_minutes 7 is read" -Condition ($values.CiTimeoutMinutes -eq 7) -FailureMessage ("got " + $values.CiTimeoutMinutes)
         Assert-Result -Name "ci_queued_grace_minutes 0 is read, not defaulted" -Condition ($values.CiQueuedGraceMinutes -eq 0) -FailureMessage ("got " + $values.CiQueuedGraceMinutes)
+        Assert-Result -Name "ci_no_runs_grace_minutes 0 is read, not defaulted" -Condition ($values.CiNoRunsGraceMinutes -eq 0) -FailureMessage ("got " + $values.CiNoRunsGraceMinutes)
+        Assert-Result -Name "ci_poll_seconds 3 is read" -Condition ($values.CiPollSeconds -eq 3) -FailureMessage ("got " + $values.CiPollSeconds)
         Assert-Result -Name "ci_required_checks is read" -Condition ($values.CiRequiredChecks -eq "build") -FailureMessage ("got " + $values.CiRequiredChecks)
         Assert-Result -Name "ci_post_push_watch true is read" -Condition ($values.CiPostPushWatch -eq $true) -FailureMessage ("got " + $values.CiPostPushWatch)
     }

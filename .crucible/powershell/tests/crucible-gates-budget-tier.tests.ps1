@@ -131,6 +131,9 @@ try {
             -FailureMessage $recordText
         $beforeRepeat = Get-BudgetFixtureSnapshot -Fixture $fixture
         $repeat = Invoke-BudgetGateFixture -Fixture $fixture -Tier high
+        Assert-Result -Name 'repeated raise reports the tier mismatch' `
+            -Condition ($repeat.Output -match 'spec and handoff tiers to match before the raise') `
+            -FailureMessage $repeat.Output
         Assert-Result -Name 'repeated raise points to plain init recovery' `
             -Condition ($repeat.ExitCode -ne 0 -and $repeat.Output -match 'plain -Init' -and
                 $repeat.Output -match 'without -BudgetTier') -FailureMessage $repeat.Output
@@ -144,6 +147,24 @@ try {
         Assert-Result -Name 'effective tier remains high despite medium handoff' `
             -Condition ($contextText -match 'Budget Tier: high' -and $contextText -notmatch 'Budget Tier: medium') `
             -FailureMessage $contextText
+    }
+
+    $results += Run-Test -Name 'Item 437 refuses an extended raise from mismatched tiers' -Body {
+        $fixture = New-BudgetGateFixture -Name 'mismatch-extended'
+        $spec = [IO.File]::ReadAllText($fixture.Spec).Replace('budget_tier: medium', 'budget_tier: high')
+        [IO.File]::WriteAllText($fixture.Spec, $spec, [Text.UTF8Encoding]::new($false))
+        $gateDir = Join-Path $fixture.Session 'global/gate_decisions'
+        New-Item -ItemType Directory -Path $gateDir -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $gateDir 'other-record.json'), '{"fixture":"preserve"}')
+        $before = Get-BudgetFixtureSnapshot -Fixture $fixture
+        $run = Invoke-BudgetGateFixture -Fixture $fixture -Tier extended
+        Assert-Result -Name 'mismatched tiers refuse extended raise' `
+            -Condition ($run.ExitCode -ne 0 -and
+                $run.Output -match 'spec and handoff tiers to match before the raise') `
+            -FailureMessage $run.Output
+        Assert-Result -Name 'mismatch preserves spec handoff and decision bytes' `
+            -Condition ((Get-BudgetFixtureSnapshot -Fixture $fixture) -ceq $before) `
+            -FailureMessage 'Fixture files changed during refusal'
     }
 
     $results += Run-Test -Name 'Item 417 mixed-case grooming tier remains authorized after a raise' -Body {

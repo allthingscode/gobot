@@ -24,7 +24,7 @@ $tempRoot = New-TestFixtureRoot -NameHint "config-helpers-test"
 
 try {
     . (Join-Path $REPO_ROOT "powershell/lib/platform.ps1")
-    foreach ($minutesKey in @('ci_timeout_minutes', 'ci_queued_grace_minutes')) {
+    foreach ($minutesKey in @('ci_timeout_minutes', 'ci_queued_grace_minutes', 'ci_no_runs_grace_minutes', 'ci_poll_seconds')) {
         $results += Run-Test -Name "Accept refuses invalid $minutesKey before side effects" -Body {
             $root = Join-Path $tempRoot 'accept'
             $null = New-Item -ItemType Directory "$root/.crucible" -Force
@@ -111,11 +111,12 @@ exit 0
             Assert-Result -Name "legacy path remains verbatim $value" -Condition ($got -ceq $value) -FailureMessage "Got <$got>"
         }
     }
-    foreach ($key in @('ci_timeout_minutes', 'ci_queued_grace_minutes')) {
+    foreach ($key in @('ci_timeout_minutes', 'ci_queued_grace_minutes', 'ci_no_runs_grace_minutes', 'ci_poll_seconds')) {
         $results += Run-Test -Name "Review $key schema bounds match runtime" -Body {
             $schema = Get-Content "$REPO_ROOT/schemas/config.schema.json" -Raw | ConvertFrom-Json
             $property = $schema.properties.review.properties.$key
-            Assert-Result -Name "$key has non-negative schema minimum" -Condition ($property.PSObject.Properties.Name -contains 'minimum' -and $property.minimum -eq 0) -FailureMessage "$key missing minimum 0"
+            $minimum = if ($key -eq 'ci_poll_seconds') { 1 } else { 0 }
+            Assert-Result -Name "$key has schema minimum $minimum" -Condition ($property.PSObject.Properties.Name -contains 'minimum' -and $property.minimum -eq $minimum) -FailureMessage "$key missing minimum $minimum"
         }
     }
 

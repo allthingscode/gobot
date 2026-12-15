@@ -197,6 +197,16 @@
           "minimum": 0,
           "description": "Grace period in minutes before treating queued CI as unstarted."
         },
+        "ci_no_runs_grace_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Grace period in minutes for CI runs to appear."
+        },
+        "ci_poll_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Interval in seconds between CI polls."
+        },
         "ci_staging_branch_prefix": {
           "type": "string",
           "description": "Prefix for CI staging branch."

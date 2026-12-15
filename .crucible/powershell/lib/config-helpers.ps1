@@ -683,7 +683,7 @@ function Test-ConfiguredRuntimePath {
 function Get-ConfiguredReview {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet("diff_tool", "editor", "auto_push", "require_green_ci", "ci_timeout_minutes", "ci_queued_grace_minutes", "ci_staging_branch_prefix", "ci_required_checks", "ci_post_push_watch")]
+        [ValidateSet("diff_tool", "editor", "auto_push", "require_green_ci", "ci_timeout_minutes", "ci_queued_grace_minutes", "ci_no_runs_grace_minutes", "ci_poll_seconds", "ci_staging_branch_prefix", "ci_required_checks", "ci_post_push_watch")]
         [string]$Key,
         [string]$ProjectRoot = "",
         # Config text already read and verified (Get-ConfigCommitState). Supplied, the file
@@ -703,6 +703,8 @@ function Get-ConfiguredReview {
     if ($Key -eq "auto_push" -or $Key -eq "require_green_ci" -or $Key -eq "ci_post_push_watch") { return "false" }
     if ($Key -eq "ci_timeout_minutes") { return "20" }
     if ($Key -eq "ci_queued_grace_minutes") { return "15" }
+    if ($Key -eq "ci_no_runs_grace_minutes") { return "2" }
+    if ($Key -eq "ci_poll_seconds") { return "10" }
     return ""
 }
 
@@ -1087,6 +1089,15 @@ function Compare-SemVer {
         if ($A[$i] -lt $B[$i]) { return -1 }
     }
     return 0
+}
+
+function ConvertFrom-ReviewSeconds {
+    param([string]$Value, [string]$Key)
+    $seconds = 0
+    if ($Value -notmatch '^[0-9]+$' -or -not [int]::TryParse($Value, [ref]$seconds) -or $seconds -lt 1) {
+        throw "review.$Key must be a positive integer of seconds (got '$Value')."
+    }
+    return $seconds
 }
 
 # Optional review keys default in Get-ConfiguredReview; every present value must parse.

@@ -179,11 +179,15 @@ if ($null -ne $reviewNode) {
         }
     }
 
-    foreach ($field in @("ci_timeout_minutes", "ci_queued_grace_minutes")) {
+    foreach ($field in @("ci_timeout_minutes", "ci_queued_grace_minutes", "ci_no_runs_grace_minutes", "ci_poll_seconds")) {
         $result = Read-Value -Path @("review", $field)
         if ($result.Ok -and $null -ne $result.Value) {
             try {
-                $null = ConvertFrom-ReviewMinutes -Value $result.Value -Key $field
+                if ($field -eq "ci_poll_seconds") {
+                    $null = ConvertFrom-ReviewSeconds -Value $result.Value -Key $field
+                } else {
+                    $null = ConvertFrom-ReviewMinutes -Value $result.Value -Key $field
+                }
             } catch {
                 $errors += $_.Exception.Message
             }

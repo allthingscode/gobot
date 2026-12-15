@@ -61,6 +61,8 @@ review:                                   # optional
   require_green_ci: false                 # optional; defaults to false
   ci_timeout_minutes: 20                  # optional; defaults to 20
   ci_queued_grace_minutes: 15             # optional; defaults to 15
+  ci_no_runs_grace_minutes: 2             # optional; defaults to 2
+  ci_poll_seconds: 10                     # optional; defaults to 10
   ci_staging_branch_prefix: crucible-ci/  # optional; defaults to crucible-ci/
   ci_required_checks: ""                  # optional; comma-separated required job names
   ci_post_push_watch: false               # optional; defaults to false
@@ -341,10 +343,19 @@ Settings related to human review workflows.
 | `diff_tool` | string | (empty) | Visual diff tool command prefix (e.g. `zed`, `code`). |
 | `editor` | string | (empty) | Code editor command prefix for opening worktrees. |
 | `auto_push` | boolean | `false` | Whether to automatically push merged changes to `origin` remote upon acceptance. |
-| `require_green_ci` | boolean | `false` | Whether accepted, auto-pushed tasks must wait for adopter CI on the merge commit before finalizing. |
-| `ci_timeout_minutes` | integer | `20` | Maximum minutes to wait for a *running* adopter CI build before treating unfinished runs as advisory timeout (`PENDING_TIMEOUT`). Time a run spends queued waiting for a runner is not charged against this budget. |
+| `require_green_ci` | boolean | `false` | Watch adopter CI for the merge SHA before publishing it. |
+| `ci_post_push_watch` | boolean | `false` | After staging CI is green and the merge commit is pushed, watch for push-event runs on the primary branch for the merge SHA. |
+| `ci_timeout_minutes` | integer | `20` | Maximum minutes to wait for a *running* adopter CI build before treating unfinished runs as advisory timeout (`PENDING_TIMEOUT`, exit 2). If required job pages remain unreadable in the final poll, the watcher reports `API_ERROR` (exit 6) and the gate blocks publication. Time a run spends queued waiting for a runner is not charged against this budget. |
 | `ci_queued_grace_minutes` | integer | `15` | Maximum minutes to tolerate CI sitting entirely in GitHub's queue with no runner assigned before reporting a distinct `CI_NOT_STARTED` (likely runner-availability outage, not a slow build). |
+| `ci_no_runs_grace_minutes` | integer | `2` | Minutes to wait for CI runs to appear before reporting `NO_RUNS`; minimum 0. Keep the default in real use: `NO_RUNS` is advisory, and with 0 the first poll can run before GitHub registers the push, so a gate can publish before CI starts. 0 is for tests with a fake `gh`. |
+| `ci_poll_seconds` | integer | `10` | Seconds between CI polls; minimum 1. |
 | `ci_staging_branch_prefix` | string | `crucible-ci/` | Staging branch prefix pushed to `origin` when watching CI before fast-forwarding the primary branch. |
+
+With `require_green_ci`, green and required jobs must come from the staging branch. A completed
+`failure`, `timed_out`, or `startup_failure` run for the merge SHA on any branch or event blocks
+staging. Cancelled and other inconclusive runs elsewhere are listed but do not block. If staging has
+no runs and there are no completed red runs elsewhere, the existing advisory path publishes the merge
+SHA. Later local commits remain unpublished.
 
 ---
 

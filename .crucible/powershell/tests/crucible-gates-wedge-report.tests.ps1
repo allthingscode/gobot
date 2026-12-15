@@ -14,6 +14,28 @@ $REPO_ROOT = (Resolve-Path -Path "$PSScriptRoot/../..").Path
 
 $results = @()
 
+$results += Run-Test -Name "Each supported gates entry loads the wedge report once" -Body {
+    $wedgePath = Join-Path $REPO_ROOT 'powershell/lib/crucible-gates-wedge-report.ps1'
+    $entries = @('powershell/crucible-lib.ps1', 'powershell/lib/crucible-gates.ps1', 'powershell/lib/crucible-gates-human.ps1')
+    foreach ($entry in $entries) {
+        $entryPath = Join-Path $REPO_ROOT $entry
+        $child = @'
+param($WedgePath, $EntryPath)
+$ErrorActionPreference = 'Stop'
+$global:wedgeLoads = 0
+Set-PSBreakpoint -Script $WedgePath -Line 10 -Action { $global:wedgeLoads++ } | Out-Null
+. $EntryPath
+if (-not (Get-Command Get-WedgeReportLines -CommandType Function -ErrorAction SilentlyContinue)) { throw 'wedge report function missing' }
+Write-Output "wedge loads: $global:wedgeLoads"
+if ($global:wedgeLoads -ne 1) { exit 1 }
+'@
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("& {`n$child`n} '" + $wedgePath.Replace("'", "''") + "' '" + $entryPath.Replace("'", "''") + "'"))
+        $run = Invoke-ExternalCommand { & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -EncodedCommand $encoded }
+        Write-Host ($entry + ': ' + $run.Output.Trim())
+        Assert-Result -Name ($entry + ' loads wedge once') -Condition ($run.ExitCode -eq 0) -FailureMessage $run.Output
+    }
+}
+
 $results += Run-Test -Name "Get-WedgeBreakerName maps every known code through the guard-name table" -Body {
     $knownCodes = @(Get-WedgeGuardNameCodes)
     Assert-Result -Name "at least one known guard-name code exists" -Condition ($knownCodes.Count -gt 0) -FailureMessage "Get-WedgeGuardNameCodes returned nothing, so the loop below would prove nothing"

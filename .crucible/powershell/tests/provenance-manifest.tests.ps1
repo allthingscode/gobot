@@ -39,8 +39,165 @@ function New-FrameworkFixture {
 }
 
 $tempRoot = New-TestFixtureRoot -NameHint "provenance-test"
+$savedHome = $env:HOME
+$savedXdg = $env:XDG_CACHE_HOME
+$env:HOME = Join-Path $tempRoot 'home'
+$env:XDG_CACHE_HOME = Join-Path $tempRoot 'xdg'
 
 try {
+    $results += Run-Test -Name 'Provenance cache location follows the platform' -Body {
+        if ($IsWindows) {
+            Assert-Result 'Windows uses per-user temp' ((Get-ProvenanceCacheDirectory) -eq (Join-Path ([IO.Path]::GetTempPath()) 'crucible-prov-cache')) 'Unexpected Windows cache location.'
+        } else {
+            $originalXdg = $env:XDG_CACHE_HOME
+            try {
+                $env:XDG_CACHE_HOME = Join-Path $tempRoot 'location-xdg'
+                Assert-Result 'absolute XDG' ((Get-ProvenanceCacheDirectory) -eq (Join-Path $env:XDG_CACHE_HOME 'crucible/prov-cache')) 'Absolute XDG ignored.'
+                $env:XDG_CACHE_HOME = $null
+                $fallback = Join-Path $env:HOME '.cache/crucible/prov-cache'
+                Assert-Result 'unset XDG' ((Get-ProvenanceCacheDirectory) -eq $fallback) 'HOME fallback missing.'
+                $env:XDG_CACHE_HOME = 'relative-cache'
+                Assert-Result 'relative XDG ignored' ((Get-ProvenanceCacheDirectory) -eq $fallback) 'Relative XDG accepted.'
+            } finally { $env:XDG_CACHE_HOME = $originalXdg }
+        }
+    }
+    $results += Run-Test -Name 'New Unix cache directory is private' -Body {
+        if ($IsWindows) { Skip-Test 'Unix directory modes are required.'; return }
+        $path = Join-Path $tempRoot 'private/crucible/prov-cache'
+        Assert-Result 'created cache is trusted' (Initialize-ProvenanceCacheDirectory $path) 'Cache was not trusted.'
+        Assert-Result 'mode is 0700' ([int][IO.File]::GetUnixFileMode($path) -eq 448) 'Cache mode differs from 0700.'
+    }
+    $results += Run-Test -Name 'Symlinked Unix cache is skipped' -Body {
+        if ($IsWindows) { Skip-Test 'Unix symlink and ownership semantics are required.'; return }
+        $originalXdg = $env:XDG_CACHE_HOME
+        try {
+            $env:XDG_CACHE_HOME = Join-Path $tempRoot 'symlink-xdg'
+            $parent = Join-Path $env:XDG_CACHE_HOME 'crucible'
+            $target = Join-Path $tempRoot 'symlink-target'
+            [void][IO.Directory]::CreateDirectory($parent)
+            [void][IO.Directory]::CreateDirectory($target, [IO.UnixFileMode]448)
+            [void][IO.Directory]::CreateSymbolicLink((Join-Path $parent 'prov-cache'), $target)
+            $framework = Join-Path $tempRoot 'symlink-framework'
+            $commit = New-FrameworkFixture $framework
+            $actual = New-ProvenanceManifest $framework $commit
+            Assert-Result 'provenance regenerated' ($null -ne $actual.files.'docs/guide.md') 'Missing generated provenance.'
+            Assert-Result 'target untouched' (@(Get-ChildItem -Force $target).Count -eq 0) 'Symlink target was modified.'
+        } finally { $env:XDG_CACHE_HOME = $originalXdg }
+    }
+    $results += Run-Test -Name 'Foreign-owned Unix cache is skipped when creatable' -Body {
+        if ($IsWindows) { Skip-Test 'Unix ownership is required.'; return }
+        if ((Get-Item -LiteralPath $tempRoot).UnixStat.UserId -eq 0) { Skip-Test 'Foreign ownership fixture must be creatable without root.'; return }
+        $path = Join-Path $tempRoot 'foreign-cache'
+        [void][IO.Directory]::CreateDirectory($path, [IO.UnixFileMode]448)
+        & chown 1 $path 2>$null
+        if ($LASTEXITCODE -ne 0) { Skip-Test 'This user cannot create a foreign-owned directory without root.'; return }
+        Assert-Result 'foreign directory rejected' (-not (Test-ProvenanceCacheDirectory $path)) 'Foreign-owned directory was trusted.'
+    }
+    $results += Run-Test -Name 'World-writable cache cannot supply planted provenance' -Body {
+        if ($IsWindows) { Skip-Test 'Unix directory modes and ownership are required.'; return }
+        $framework = Join-Path $tempRoot 'poison-framework'
+        $commit = New-FrameworkFixture -Root $framework
+        $cacheDir = Join-Path $env:XDG_CACHE_HOME 'crucible/prov-cache'
+        [void][IO.Directory]::CreateDirectory($cacheDir)
+        [IO.File]::SetUnixFileMode($cacheDir, [IO.UnixFileMode]511)
+        $manifest = Get-InstallManifest -FrameworkRoot $framework
+        $root = (Resolve-FilesystemPath -Path (Resolve-Path -LiteralPath $framework)) -replace '\\', '/'
+        $digest = Get-NormalizedSha256 -Content (ConvertTo-Json -InputObject $manifest -Depth 100 -Compress)
+        $key = Get-NormalizedSha256 -Content ($root + '|' + $commit + '|' + $digest)
+        $planted = Join-Path $cacheDir "$key.json"
+        [IO.File]::WriteAllText($planted, ('{"source_commit":"' + $commit + '","poisoned":true}'))
+        # The attack the fix closes: another user owns a world-writable cache in the shared
+        # temp directory. Plant there too, under a private TMPDIR for this case only.
+        $savedTmpDir = $env:TMPDIR
+        $sharedTemp = Join-Path $tempRoot 'poison-shared-temp'
+        [void][IO.Directory]::CreateDirectory($sharedTemp)
+        $env:TMPDIR = $sharedTemp
+        try {
+            $sharedCache = Join-Path ([IO.Path]::GetTempPath()) 'crucible-prov-cache'
+            [void][IO.Directory]::CreateDirectory($sharedCache)
+            [IO.File]::SetUnixFileMode($sharedCache, [IO.UnixFileMode]511)
+            [IO.File]::WriteAllText((Join-Path $sharedCache "$key.json"), ('{"source_commit":"' + $commit + '","poisoned":true}'))
+            $actual = New-ProvenanceManifest -FrameworkRoot $framework -Commit $commit
+        } finally {
+            $env:TMPDIR = $savedTmpDir
+        }
+        Assert-Result 'planted result is rejected' ($null -eq $actual.PSObject.Properties['poisoned']) 'Returned planted provenance.'
+        Assert-Result 'untrusted cache is untouched' ((Get-Content -LiteralPath $planted -Raw) -match 'poisoned' -and @(Get-ChildItem -Force $cacheDir).Count -eq 1) 'Untrusted cache was modified.'
+        Assert-Result 'untrusted mode is unchanged' ([int][IO.File]::GetUnixFileMode($cacheDir) -eq 511) 'Untrusted cache mode was changed.'
+    }
+    $results += Run-Test -Name "Provenance cache does not create files in the temp root" -Body {
+        $isolatedTemp = Join-Path $tempRoot 'isolated-temp'
+        New-Item -ItemType Directory -Path $isolatedTemp | Out-Null
+        $framework1 = Join-Path $tempRoot 'cache-framework-1'
+        $framework2 = Join-Path $tempRoot 'cache-framework-2'
+        $commit1 = New-FrameworkFixture -Root $framework1
+        $commit2 = New-FrameworkFixture -Root $framework2
+        $childScript = Join-Path $tempRoot 'cache-child.ps1'
+        Write-Utf8File $childScript @'
+param($Library, $Root1, $Commit1, $Root2, $Commit2)
+$ErrorActionPreference = "Stop"
+. $Library
+$cold = New-ProvenanceManifest -FrameworkRoot $Root1 -Commit $Commit1
+$warm = New-ProvenanceManifest -FrameworkRoot $Root1 -Commit $Commit1
+if (($cold | ConvertTo-Json -Depth 10 -Compress) -cne ($warm | ConvertTo-Json -Depth 10 -Compress)) { throw 'Cold and warm provenance differ.' }
+$different = Get-InstallManifest -FrameworkRoot $Root1
+$different.adopter_owned_excludes = @($different.adopter_owned_excludes) + @('docs/guide.md')
+$changed = New-ProvenanceManifest -FrameworkRoot $Root1 -Commit $Commit1 -Manifest $different
+if ($null -eq $cold.files.'docs/guide.md' -or $null -ne $changed.files.'docs/guide.md') { throw 'Manifest change did not change provenance.' }
+$null = New-ProvenanceManifest -FrameworkRoot $Root2 -Commit $Commit2
+'@
+        $savedTemp = $env:TEMP; $savedTmp = $env:TMP; $savedTmpDir = $env:TMPDIR; $childXdg = $env:XDG_CACHE_HOME
+        try {
+            $env:TEMP = $isolatedTemp; $env:TMP = $isolatedTemp; $env:TMPDIR = $isolatedTemp
+            $env:XDG_CACHE_HOME = $isolatedTemp
+            & pwsh -NoProfile -File $childScript (Join-Path $REPO_ROOT 'powershell/lib/install-manifest.ps1') $framework1 $commit1 $framework2 $commit2
+            Assert-Result 'child succeeded' ($LASTEXITCODE -eq 0) "Child exited $LASTEXITCODE"
+        } finally {
+            $env:TEMP = $savedTemp; $env:TMP = $savedTmp; $env:TMPDIR = $savedTmpDir; $env:XDG_CACHE_HOME = $childXdg
+        }
+        $rootFiles = @(Get-ChildItem -LiteralPath $isolatedTemp -File)
+        Assert-Result 'no cache files in temp root' ($rootFiles.Count -eq 0) ("Temp root files: " + ($rootFiles.Name -join ', '))
+        $cacheDir = if ($IsWindows) { Join-Path $isolatedTemp 'crucible-prov-cache' } else { Join-Path $isolatedTemp 'crucible/prov-cache' }
+        Assert-Result 'cache entries are in owned directory' (@(Get-ChildItem -LiteralPath $cacheDir -Filter '*.json').Count -eq 3) 'Expected entries for two roots and the changed manifest.'
+
+        # Seed old entries with fixed timestamps so eviction order needs no clock assertions.
+        Get-ChildItem -LiteralPath $cacheDir -Filter '*.json' | Remove-Item -Force
+        for ($i = 0; $i -lt 65; $i++) {
+            $entry = Join-Path $cacheDir (('{0:x64}' -f $i) + '.json')
+            [IO.File]::WriteAllText($entry, '{}')
+            [IO.File]::SetLastWriteTimeUtc($entry, [datetime]'2001-01-01')
+        }
+        $decoy = Join-Path $isolatedTemp 'unrelated.txt'
+        $oldDecoy = Join-Path $isolatedTemp 'crucible-prov-cache-old.json'
+        [IO.File]::WriteAllText($decoy, 'keep')
+        [IO.File]::WriteAllText($oldDecoy, 'keep')
+        # Fresh keys force publication and eviction after seeding.
+        try {
+            $env:TEMP = $isolatedTemp; $env:TMP = $isolatedTemp; $env:TMPDIR = $isolatedTemp
+            $env:XDG_CACHE_HOME = $isolatedTemp
+            & pwsh -NoProfile -File $childScript (Join-Path $REPO_ROOT 'powershell/lib/install-manifest.ps1') $framework1 $commit1 $framework2 $commit2
+            Assert-Result 'eviction child succeeded' ($LASTEXITCODE -eq 0) "Child exited $LASTEXITCODE"
+        } finally {
+            $env:TEMP = $savedTemp; $env:TMP = $savedTmp; $env:TMPDIR = $savedTmpDir; $env:XDG_CACHE_HOME = $childXdg
+        }
+        Assert-Result 'cache stays within bound' (@(Get-ChildItem -LiteralPath $cacheDir -Filter '*.json').Count -le 64) 'Cache exceeded 64 entries.'
+        Assert-Result 'oldest cache entries evicted' (-not (Test-Path -LiteralPath (Join-Path $cacheDir (('0' * 64) + '.json')))) 'Old entry survived.'
+        Assert-Result 'temp root decoys survive' ((Test-Path -LiteralPath $decoy) -and (Test-Path -LiteralPath $oldDecoy)) 'Eviction removed a temp root decoy.'
+
+        $blockedTemp = Join-Path $tempRoot 'blocked-cache-temp'
+        New-Item -ItemType Directory -Path $blockedTemp | Out-Null
+        $blockedPath = if ($IsWindows) { Join-Path $blockedTemp 'crucible-prov-cache' } else { Join-Path $blockedTemp 'crucible' }
+        [IO.File]::WriteAllText($blockedPath, 'blocks directory creation')
+        try {
+            $env:TEMP = $blockedTemp; $env:TMP = $blockedTemp; $env:TMPDIR = $blockedTemp
+            $env:XDG_CACHE_HOME = $blockedTemp
+            & pwsh -NoProfile -File $childScript (Join-Path $REPO_ROOT 'powershell/lib/install-manifest.ps1') $framework1 $commit1 $framework2 $commit2
+            Assert-Result 'provenance survives cache failure' ($LASTEXITCODE -eq 0) "Child exited $LASTEXITCODE"
+        } finally {
+            $env:TEMP = $savedTemp; $env:TMP = $savedTmp; $env:TMPDIR = $savedTmpDir; $env:XDG_CACHE_HOME = $childXdg
+        }
+    }
+
     $results += Run-Test -Name "Manifest maps bundle paths to LF-normalized hashes with version and source_commit" -Body {
         $framework = Join-Path $tempRoot "gen-framework"
         $commit = New-FrameworkFixture -Root $framework
@@ -254,6 +411,8 @@ try {
         } finally { Set-Item Function:Start-GitFileContentProcess $startDefinition }
     }
 } finally {
+    $env:HOME = $savedHome
+    $env:XDG_CACHE_HOME = $savedXdg
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 

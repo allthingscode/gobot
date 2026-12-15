@@ -101,7 +101,7 @@
     "id": "exfiltration-email",
     "category": "exfiltration",
     "severity": "block",
-    "pattern": "email\\s+[^.!?\\r\\n]+\\s+to",
+    "pattern": "email\\s+(?!-\\s)(?:[^.!?\\r\\n]|\\.(?=\\w))+\\s+to",
     "description": "Matches instructions to email data"
   },
   {

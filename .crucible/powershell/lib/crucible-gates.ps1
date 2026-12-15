@@ -7,7 +7,6 @@ if (-not (Test-Path -LiteralPath Function:Resolve-FilesystemPath)) { . (Join-Pat
 . (Join-Path $PSScriptRoot "crucible-context.ps1")
 . (Join-Path $PSScriptRoot "git.ps1")
 . (Join-Path $PSScriptRoot "worktree.ps1")
-. (Join-Path $PSScriptRoot "crucible-gates-wedge-report.ps1")
 . (Join-Path $PSScriptRoot "crucible-gates-human.ps1")
 . (Join-Path $PSScriptRoot "crucible-gates-handoff.ps1")
 . (Join-Path $PSScriptRoot "crucible-gates-breakers.ps1")

@@ -91,6 +91,7 @@ try {
     }
 }
 
+Assert-SelectedCasesRan
 $failures = @($results | Where-Object { -not $_ }).Count
 if ($failures -gt 0) {
     Write-Host ("`n{0} test(s) failed." -f $failures) -ForegroundColor Red

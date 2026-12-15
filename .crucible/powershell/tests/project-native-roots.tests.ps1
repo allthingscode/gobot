@@ -57,8 +57,9 @@ Set-Location Item334:/
 function gh {
     $global:LASTEXITCODE = 0
     if ($args[0] -eq 'auth') { return }
-    if ($args[-1] -match 'actions/workflows$') { return '{"workflows":[{"id":1,"state":"active"}]}' }
-    if ($args[-1] -match '/runs') { return '{"workflow_runs":[{"id":1,"status":"completed","conclusion":"success"}]}' }
+    if ($args[-1] -match 'actions/workflows(\?|$)') { return '{"total_count":1,"workflows":[{"id":1,"state":"active"}]}' }
+    if ($args[-1] -match '/jobs') { return '{"total_count":1,"jobs":[{"id":1,"name":"build","status":"completed","conclusion":"success"}]}' }
+    if ($args[-1] -match '/runs') { return '{"total_count":1,"workflow_runs":[{"id":1,"status":"completed","conclusion":"success"}]}' }
     throw 'Unexpected offline gh invocation'
 }
 $scriptPath = Join-Path $Framework ('powershell/' + $Caller + '.ps1')

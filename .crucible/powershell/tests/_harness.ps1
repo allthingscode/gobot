@@ -238,12 +238,34 @@ function Skip-TestForPSDriveExhaustion {
     }
 }
 
+$script:CrucibleCaseFilter = [Environment]::GetEnvironmentVariable('CRUCIBLE_TEST_CASES')
+$script:CrucibleRequestedCases = if ($null -ne $script:CrucibleCaseFilter) { @($script:CrucibleCaseFilter -split "`n") } else { @() }
+$script:CrucibleCasesRun = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+
+function Test-SelectedCase {
+    param([string]$Name)
+    if ($null -eq $script:CrucibleCaseFilter) { return $true }
+    if (-not ($script:CrucibleRequestedCases -ccontains $Name)) { return $false }
+    [void]$script:CrucibleCasesRun.Add($Name)
+    return $true
+}
+
+function Assert-SelectedCasesRan {
+    foreach ($name in $script:CrucibleRequestedCases) {
+        if (-not $script:CrucibleCasesRun.Contains($name)) {
+            Write-Host ("Missing requested test case: " + $name) -ForegroundColor Red
+            throw ("Missing requested test case: " + $name)
+        }
+    }
+}
+
 function Run-Test {
     param(
         [Parameter(Position=0, Mandatory=$true)][string]$Name,
         [Parameter(Position=1, Mandatory=$true)][scriptblock]$Body
     )
 
+    if (-not (Test-SelectedCase $Name)) { return }
     Write-Host ("`nTest: " + $Name) -ForegroundColor Cyan
     try {
         & $Body
@@ -274,6 +296,7 @@ function Write-TestFileSummary {
         $Results
     )
 
+    Assert-SelectedCasesRan
     $list = @($Results)
     $failed = @($list | Where-Object { $_ -eq $false }).Count
     $skipped = [int]$script:CrucibleSkipCount
@@ -317,10 +340,23 @@ $script:CrucibleNestedSkipCount = 0
 # the child's name; the child's own line stays in the capture, so a skip is counted once
 # at every level. Item 344.
 function Invoke-NestedTestFile {
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [string[]]$Cases,
+        [string[]]$Arguments = @()
+    )
 
     $shell = (Get-Process -Id $PID).Path
-    $cmd = Invoke-ExternalCommand -SkipHandling Nested { & $shell -NoProfile -ExecutionPolicy Bypass -File $Path }
+    $previousCases = [Environment]::GetEnvironmentVariable('CRUCIBLE_TEST_CASES')
+    try {
+        if ($PSBoundParameters.ContainsKey('Cases')) {
+            if ($Cases.Count -eq 0 -or @($Cases | Where-Object { $_ -match "`r|`n" }).Count -gt 0) { throw 'Cases must contain names without newlines.' }
+            [Environment]::SetEnvironmentVariable('CRUCIBLE_TEST_CASES', ($Cases -join "`n"))
+        }
+        $cmd = Invoke-ExternalCommand -SkipHandling Nested { & $shell -NoProfile -ExecutionPolicy Bypass -File $Path @Arguments }
+    } finally {
+        if ($null -eq $previousCases) { Remove-Item Env:CRUCIBLE_TEST_CASES -ErrorAction SilentlyContinue } else { [Environment]::SetEnvironmentVariable('CRUCIBLE_TEST_CASES', $previousCases) }
+    }
     $notes = Get-TestOutputSkipNotes -Output $cmd.Output
     $name = Split-Path -Leaf $Path
     foreach ($note in $notes) {
