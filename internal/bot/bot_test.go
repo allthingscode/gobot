@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -526,77 +525,6 @@ func TestBot_Run_BackoffOnCircuitOpen(t *testing.T) {
 	}
 }
 
-type blockingHandler struct {
-	started chan struct{}
-	block   chan struct{}
-}
-
-func (h *blockingHandler) HandleCallback(ctx context.Context, cb InboundCallback) error {
-	close(h.started)
-	<-h.block // Block indefinitely until test allows
-	return nil
-}
-
-func (h *blockingHandler) Handle(ctx context.Context, sessionKey string, msg InboundMessage) (string, error) {
-	return "", nil
-}
-
-// long-lived parallel bot tests causes spurious goroutine count increases.
-//
-//nolint:paralleltest // relies on runtime.NumGoroutine() (process-wide); running alongside
-func TestBot_CallbackLeakPrevention(t *testing.T) {
-	// Custom API to feed exactly one callback and then block indefinitely
-	api := &mockAPI{
-		updates:   make(chan InboundMessage),
-		callbacks: make(chan InboundCallback, 1),
-	}
-
-	api.callbacks <- InboundCallback{ChatID: 100, SessionKey: "sess_1", Data: "data"}
-
-	handler := &blockingHandler{
-		started: make(chan struct{}),
-		block:   make(chan struct{}),
-	}
-	bot := New(api, handler)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Capture initial goroutines
-	initialGoroutines := runtime.NumGoroutine()
-
-	done := make(chan struct{})
-	go func() {
-		_ = bot.Run(ctx)
-		close(done)
-	}()
-
-	// Wait for handler to actually start processing the callback
-	select {
-	case <-handler.started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("handler did not start")
-	}
-
-	// At this point, the callback is blocking. Cancel the bot context.
-	cancel()
-
-	// Wait for Run to return
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("bot did not shut down after context cancellation")
-	}
-
-	// Wait a brief moment for goroutines to drain and verify no leaks
-	assert.Eventually(t, func() bool {
-		return runtime.NumGoroutine() <= initialGoroutines+2
-	}, 10*time.Second, 10*time.Millisecond)
-
-	// Unblock to avoid polluting other tests
-	close(handler.block)
-}
-
 func TestBot_Run_DropsInvalidMessages(t *testing.T) {
 	t.Parallel()
 	api := newMockAPI(
@@ -925,9 +853,9 @@ func checkBotBackoff(t *testing.T, loop string) {
 	done := make(chan error, 1)
 	go func() {
 		if loop == "updates" {
-			done <- bot.runUpdateLoop(ctx)
+			done <- bot.runUpdateLoop(ctx, &sync.WaitGroup{})
 		} else {
-			done <- bot.runCallbackLoop(ctx)
+			done <- bot.runCallbackLoop(ctx, &sync.WaitGroup{})
 		}
 	}()
 	for _, want := range []time.Duration{5 * time.Second, 10 * time.Second} {

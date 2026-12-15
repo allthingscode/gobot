@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/allthingscode/gobot/internal/agent"
@@ -71,13 +72,19 @@ func transientReminderError(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.As(err, &networkError) || bot.IsTransientError(err)
 }
 
-func (r *reminderRuntime) start(ctx context.Context, startErr chan<- error) {
+func (r *reminderRuntime) start(ctx context.Context, startErr chan<- error, wg *sync.WaitGroup) {
 	if r == nil {
 		return
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	r.cancel, r.done = cancel, make(chan struct{})
+	if wg != nil {
+		wg.Add(1)
+	}
 	go func() {
+		if wg != nil {
+			defer wg.Done()
+		}
 		defer close(r.done)
 		if err := r.worker.Run(workerCtx); err != nil {
 			reportStartupFailure(workerCtx, startErr, "reminders", err)

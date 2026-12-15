@@ -770,7 +770,7 @@ func TestRetryMorningBriefingDeliveryDrains(t *testing.T) {
 	}
 	drained := make(chan struct{})
 	go func() { defer appWG.Done(); cd.stopRetries() }()
-	go func() { DrainGoroutines(&appWG, time.Hour); close(drained) }()
+	go func() { _ = DrainGoroutines(&appWG, time.Hour); close(drained) }()
 	select {
 	case <-drained:
 		t.Fatal("drain finished before delivery completed")

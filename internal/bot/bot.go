@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/allthingscode/gobot/internal/logattr"
@@ -194,16 +195,19 @@ func (b *Bot) Run(ctx context.Context) error {
 	}
 
 	g, ctx := errgroup.WithContext(ctx)
+	var work sync.WaitGroup
 
 	g.Go(func() error {
-		return b.runCallbackLoop(ctx)
+		return b.runCallbackLoop(ctx, &work)
 	})
 
 	g.Go(func() error {
-		return b.runUpdateLoop(ctx)
+		return b.runUpdateLoop(ctx, &work)
 	})
 
-	if err := g.Wait(); err != nil {
+	err := g.Wait()
+	work.Wait()
+	if err != nil {
 		return fmt.Errorf("errgroup wait: %w", err)
 	}
 	return nil
@@ -212,7 +216,7 @@ func (b *Bot) Run(ctx context.Context) error {
 // runCallbackLoop manages the lifecycle of the callback polling channel.
 // Any error from API.Callbacks triggers exponential backoff:
 // initial 5s, doubles each retry, capped at 60s, resets to 5s on success.
-func (b *Bot) runCallbackLoop(ctx context.Context) error {
+func (b *Bot) runCallbackLoop(ctx context.Context, work *sync.WaitGroup) error {
 	const initialDelay = 5 * time.Second
 	const maxDelay = 60 * time.Second
 	retryDelay := initialDelay
@@ -227,13 +231,13 @@ func (b *Bot) runCallbackLoop(ctx context.Context) error {
 		}
 		retryDelay = initialDelay
 
-		if err := b.drainCallbacks(ctx, callbacks); err != nil {
+		if err := b.drainCallbacks(ctx, callbacks, work); err != nil {
 			return err
 		}
 	}
 }
 
-func (b *Bot) drainCallbacks(ctx context.Context, callbacks <-chan InboundCallback) error {
+func (b *Bot) drainCallbacks(ctx context.Context, callbacks <-chan InboundCallback, work *sync.WaitGroup) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -242,8 +246,15 @@ func (b *Bot) drainCallbacks(ctx context.Context, callbacks <-chan InboundCallba
 			if !ok {
 				return nil // reconnect
 			}
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("drain callbacks: %w", err)
+			}
 			slog.Info("bot: callback received from API channel", slog.Int64("chatID", cb.ChatID), logattr.SessionKey(cb.SessionKey))
-			go b.dispatchCallback(ctx, cb)
+			work.Add(1)
+			go func() {
+				defer work.Done()
+				b.dispatchCallback(ctx, cb)
+			}()
 		}
 	}
 }
@@ -258,7 +269,7 @@ func (b *Bot) dispatchCallback(ctx context.Context, cb InboundCallback) {
 	}
 }
 
-func (b *Bot) runUpdateLoop(ctx context.Context) error {
+func (b *Bot) runUpdateLoop(ctx context.Context, work *sync.WaitGroup) error {
 	const initialDelay = 5 * time.Second
 	const maxDelay = 60 * time.Second
 	retryDelay := initialDelay
@@ -274,13 +285,13 @@ func (b *Bot) runUpdateLoop(ctx context.Context) error {
 		retryDelay = initialDelay
 
 		slog.Debug("bot: update stream connected, draining messages")
-		if err := b.drainUpdates(ctx, updates); err != nil {
+		if err := b.drainUpdates(ctx, updates, work); err != nil {
 			return err
 		}
 	}
 }
 
-func (b *Bot) drainUpdates(ctx context.Context, updates <-chan InboundMessage) error {
+func (b *Bot) drainUpdates(ctx context.Context, updates <-chan InboundMessage, work *sync.WaitGroup) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -289,7 +300,14 @@ func (b *Bot) drainUpdates(ctx context.Context, updates <-chan InboundMessage) e
 			if !ok {
 				return nil // reconnect
 			}
-			go b.dispatch(ctx, msg)
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("drain updates: %w", err)
+			}
+			work.Add(1)
+			go func() {
+				defer work.Done()
+				b.dispatch(ctx, msg)
+			}()
 		}
 	}
 }

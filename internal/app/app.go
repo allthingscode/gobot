@@ -80,11 +80,11 @@ func RunAgent(ctx context.Context, cfg *config.Config) error {
 	})
 }
 
-// runWithStackCleanup retains resources if accepted consolidation still owns them.
+// runWithStackCleanup retains resources while accepted work still owns them.
 func runWithStackCleanup(cleanup func(), run func() error) error {
 	err := run()
-	if errors.Is(err, consolidator.ErrDrainTimeout) {
-		slog.Error("run: retaining memory and vector stores; consolidation workers still active", "err", err)
+	if errors.Is(err, consolidator.ErrDrainTimeout) || errors.Is(err, ErrDrainTimeout) {
+		slog.Error("run: retaining shared resources; workers still active", "err", err)
 	} else {
 		cleanup()
 	}
@@ -179,7 +179,11 @@ func runInitializedAgentLoopWithReady(ctx context.Context, cfg *config.Config, s
 	if err != nil {
 		return fmt.Errorf("run agent: %w", err)
 	}
-	defer reminders.close()
+	defer func() {
+		if !errors.Is(runErr, ErrDrainTimeout) && !errors.Is(runErr, consolidator.ErrDrainTimeout) {
+			reminders.close()
+		}
+	}()
 
 	mgr := stack.NewSessionManager(cfg, store, tracer)
 	var cronMgr *agent.SessionManager
@@ -205,7 +209,7 @@ func runAgentServices(ctx context.Context, cancel context.CancelFunc, cfg *confi
 
 	gateHandler := SetupGateHandler(store, handler)
 	ReconcileAuthorizedFromAllowFrom(cfg, store)
-	reminders.start(ctx, startErr)
+	reminders.start(ctx, startErr, wg)
 	if cfg.Gateway.Enabled {
 		StartGateway(ctx, cfg, store, stack.MemStore, gateHandler, hub, wg, startErr, readiness)
 	}
@@ -391,6 +395,5 @@ func waitForShutdownTrigger(ctx context.Context, cancel context.CancelFunc, wg *
 
 	// Let cancellation-dependent workers begin cleanup within the drain budget.
 	cancel()
-	DrainGoroutines(wg, drainTimeout)
-	return subsystemErr
+	return errors.Join(subsystemErr, DrainGoroutines(wg, drainTimeout))
 }
