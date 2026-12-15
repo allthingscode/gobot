@@ -313,7 +313,7 @@ func TestMCPServerErrorBranches(t *testing.T) {
 
 	stdoutR, stdoutW := io.Pipe()
 	sw := &signalWriter{wrote: make(chan struct{}, 8)}
-	srv.attach(nil, sw, stdoutR)
+	srv.attach(nil, sw, stdoutR, nil)
 	t.Cleanup(func() { _ = srv.stop() })
 
 	errc := make(chan error, 1)
