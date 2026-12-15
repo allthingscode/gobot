@@ -22,6 +22,8 @@ import (
 )
 
 const memoryDBFileName = "memory.db"
+const legacyMemoryTable = "memory_fts_old"
+const versionOneMemoryTable = "memory_fts_v1"
 const maxRebuildFiles = 10_000
 
 //nolint:gochecknoglobals // sync.Map for instance caching; thread-safe by design
@@ -90,90 +92,198 @@ func NewMemoryStore(dbDir string) (*MemoryStore, error) {
 }
 
 func initMemorySchema(db *sql.DB) error {
-	var version int
-	if err := db.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil {
-		return fmt.Errorf("initMemorySchema: get version: %w", err)
-	}
-	if version == 0 {
-		return migrateV0(db)
-	}
-	if version == 1 {
-		return migrateV1toV2(db)
+	return migrateMemorySchema(db, executeMigrationStatement)
+}
+
+// executeMigrationStatement is passed explicitly so tests can inject failures at
+// every statement boundary without affecting other stores or goroutines.
+func executeMigrationStatement(tx *sql.Tx, stmt string) error {
+	if _, err := tx.ExecContext(context.Background(), stmt); err != nil {
+		return fmt.Errorf("execute migration statement: %w", err)
 	}
 	return nil
 }
 
-// migrateV0 handles a version-0 database: either a pre-namespace legacy schema (upgrades to V1
-// and falls through to V2), or a truly fresh install (creates V2 directly).
-func migrateV0(db *sql.DB) error {
-	var name string
-	err := db.QueryRowContext(context.Background(), "SELECT name FROM sqlite_master WHERE type='table' AND name='memory_fts'").Scan(&name)
-	if err != nil {
-		// No table exists — fresh install, create V2 schema directly.
-		stmts := []string{
-			`CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
-				namespace UNINDEXED,
-				content,
-				timestamp UNINDEXED,
-				importance UNINDEXED
-			)`,
-			`PRAGMA user_version = 2`,
+func migrateMemorySchema(db *sql.DB, execute func(*sql.Tx, string) error) error {
+	for {
+		version, err := migrateMemoryStep(db, execute)
+		if err != nil {
+			return fmt.Errorf("memory migration: %w", err)
 		}
-		for _, stmt := range stmts {
-			if _, execErr := db.ExecContext(context.Background(), stmt); execErr != nil {
-				return fmt.Errorf("initMemorySchema: create V2: %w", execErr)
-			}
+		if version != 0 {
+			return nil
 		}
-		return nil
 	}
-	// Legacy table exists — migrate to V1 then fall through to V1→V2.
-	migration := []string{
+}
+
+func migrateMemoryStep(db *sql.DB, execute func(*sql.Tx, string) error) (int, error) {
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return 0, fmt.Errorf("get version: %w", err)
+	}
+	version, recovered, err := recoverStrandedMemory(tx, version, execute)
+	if err != nil {
+		return 0, err
+	}
+	stmts, err := memoryMigrationStatements(tx, version)
+	if err != nil {
+		return 0, err
+	}
+	if err := executeMemoryMigration(tx, version, stmts, execute); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit version %d migration: %w", version, err)
+	}
+	if recovered >= 0 {
+		slog.Warn("memory: recovered stranded facts", slog.Int("count", recovered))
+	}
+	if version == 0 && len(stmts) == 5 {
+		return 0, nil // Legacy V0 has advanced to V1; run the next migration.
+	}
+	return 1, nil
+}
+
+func executeMemoryMigration(tx *sql.Tx, version int, stmts []string, execute func(*sql.Tx, string) error) error {
+	for _, stmt := range stmts {
+		if err := execute(tx, stmt); err != nil {
+			return fmt.Errorf("version %d migration: %w", version, err)
+		}
+	}
+	return nil
+}
+
+func recoverStrandedMemory(tx *sql.Tx, version int, execute func(*sql.Tx, string) error) (resultVersion, countRecovered int, resultErr error) {
+	recovered := -1
+	for _, old := range []string{legacyMemoryTable, versionOneMemoryTable} {
+		nextVersion, count, err := recoverStrandedTable(tx, old, version, execute)
+		if err != nil {
+			return 0, 0, err
+		}
+		version = nextVersion
+		if count >= 0 {
+			if recovered < 0 {
+				recovered = 0
+			}
+			recovered += count
+		}
+	}
+	return version, recovered, nil
+}
+
+func recoverStrandedTable(tx *sql.Tx, old string, version int, execute func(*sql.Tx, string) error) (resultVersion, countRecovered int, resultErr error) {
+	exists, err := memoryTableExists(tx, old)
+	if err != nil || !exists {
+		return version, -1, err
+	}
+	current, err := memoryTableExists(tx, "memory_fts")
+	if err != nil {
+		return 0, 0, err
+	}
+	if current {
+		count, mergeErr := mergeStrandedMemory(tx, old, execute)
+		if mergeErr != nil {
+			return 0, 0, mergeErr
+		}
+		return 2, count, nil
+	}
+	if !strandedVersionMatches(old, version) {
+		return 0, 0, fmt.Errorf("stranded memory table %s at version %d; preserving existing tables", old, version)
+	}
+	if err := execute(tx, "ALTER TABLE "+old+" RENAME TO memory_fts"); err != nil {
+		return 0, 0, fmt.Errorf("restore stranded table %s: %w", old, err)
+	}
+	return version, -1, nil
+}
+
+func strandedVersionMatches(old string, version int) bool {
+	return (old != legacyMemoryTable || version == 0) && (old != versionOneMemoryTable || version == 1)
+}
+
+// The pre-v2 schemas have no importance column. Identity is therefore the
+// migrated namespace, content and timestamp; an existing importance is retained.
+func mergeStrandedMemory(tx *sql.Tx, old string, execute func(*sql.Tx, string) error) (int, error) {
+	var hasImportance int
+	if err := tx.QueryRowContext(context.Background(),
+		`SELECT count(*) FROM pragma_table_info('memory_fts') WHERE name = 'importance'`).Scan(&hasImportance); err != nil {
+		return 0, fmt.Errorf("inspect current memory schema: %w", err)
+	}
+	if hasImportance != 1 {
+		return 0, fmt.Errorf("stranded memory table %s beside non-v2 schema", old)
+	}
+	namespace := "namespace"
+	if old == legacyMemoryTable {
+		namespace = "'session:' || session_key"
+	}
+	copySQL := `INSERT INTO memory_fts(namespace, content, timestamp, importance)
+		SELECT DISTINCT source.ns, source.content, source.timestamp, 3
+		FROM (SELECT ` + namespace + ` AS ns, content, timestamp FROM ` + old + `) AS source
+		WHERE NOT EXISTS (SELECT 1 FROM memory_fts AS current
+			WHERE current.namespace IS source.ns AND current.content IS source.content
+			AND current.timestamp IS source.timestamp)`
+	if err := execute(tx, copySQL); err != nil {
+		return 0, fmt.Errorf("merge stranded table %s: %w", old, err)
+	}
+	var count int
+	if err := tx.QueryRowContext(context.Background(), `SELECT changes()`).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count recovered rows from %s: %w", old, err)
+	}
+	for _, stmt := range []string{"DROP TABLE " + old, "PRAGMA user_version = 2"} {
+		if err := execute(tx, stmt); err != nil {
+			return 0, fmt.Errorf("finish recovery of %s: %w", old, err)
+		}
+	}
+	return count, nil
+}
+
+func memoryTableExists(tx *sql.Tx, name string) (bool, error) {
+	var count int
+	if err := tx.QueryRowContext(context.Background(),
+		"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", name).Scan(&count); err != nil {
+		return false, fmt.Errorf("check memory table %s: %w", name, err)
+	}
+	return count != 0, nil
+}
+
+func memoryMigrationStatements(tx *sql.Tx, version int) ([]string, error) {
+	if version == 1 {
+		return []string{
+			`ALTER TABLE memory_fts RENAME TO memory_fts_v1`,
+			`CREATE VIRTUAL TABLE memory_fts USING fts5(namespace UNINDEXED, content, timestamp UNINDEXED, importance UNINDEXED)`,
+			`INSERT INTO memory_fts(namespace, content, timestamp, importance) SELECT namespace, content, timestamp, 3 FROM memory_fts_v1`,
+			`DROP TABLE memory_fts_v1`,
+			`PRAGMA user_version = 2`,
+		}, nil
+	}
+	if version != 0 {
+		return nil, nil
+	}
+	exists, err := memoryTableExists(tx, "memory_fts")
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return []string{
+			`CREATE VIRTUAL TABLE memory_fts USING fts5(namespace UNINDEXED, content, timestamp UNINDEXED, importance UNINDEXED)`,
+			`PRAGMA user_version = 2`,
+		}, nil
+	}
+	return []string{
 		`ALTER TABLE memory_fts RENAME TO memory_fts_old`,
-		`CREATE VIRTUAL TABLE memory_fts USING fts5(
-			namespace UNINDEXED,
-			content,
-			timestamp UNINDEXED
-		)`,
-		`INSERT INTO memory_fts(namespace, content, timestamp)
-		 SELECT 'session:' || session_key, content, timestamp FROM memory_fts_old`,
+		`CREATE VIRTUAL TABLE memory_fts USING fts5(namespace UNINDEXED, content, timestamp UNINDEXED)`,
+		`INSERT INTO memory_fts(namespace, content, timestamp) SELECT 'session:' || session_key, content, timestamp FROM memory_fts_old`,
 		`DROP TABLE memory_fts_old`,
 		`PRAGMA user_version = 1`,
-	}
-	for _, stmt := range migration {
-		if _, execErr := db.ExecContext(context.Background(), stmt); execErr != nil {
-			return fmt.Errorf("migration V0→V1: %s: %w", stmt, execErr)
-		}
-	}
-	slog.Info("memory: schema migrated to V1 (namespaces)")
-	return migrateV1toV2(db)
+	}, nil
 }
 
-// migrateV1toV2 adds the importance column. FTS5 does not support ALTER TABLE ADD COLUMN,
-// so we rename, recreate, copy existing rows with importance=3, and drop the old table.
-func migrateV1toV2(db *sql.DB) error {
-	migration := []string{
-		`ALTER TABLE memory_fts RENAME TO memory_fts_v1`,
-		`CREATE VIRTUAL TABLE memory_fts USING fts5(
-			namespace UNINDEXED,
-			content,
-			timestamp UNINDEXED,
-			importance UNINDEXED
-		)`,
-		`INSERT INTO memory_fts(namespace, content, timestamp, importance)
-		 SELECT namespace, content, timestamp, 3 FROM memory_fts_v1`,
-		`DROP TABLE memory_fts_v1`,
-		`PRAGMA user_version = 2`,
-	}
-	for _, stmt := range migration {
-		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-			return fmt.Errorf("initMemorySchema: V1→V2: %s: %w", stmt, err)
-		}
-	}
-	slog.Info("memory: schema migrated to V2 (importance scoring)")
-	return nil
-}
-
-// IndexWithImportance adds content to the memory index with an importance score (1–5).
+// IndexWithImportance adds content to the memory index with an importance score (1-5).
 // Empty or whitespace-only content is silently ignored. importance is clamped to [1,5].
 func (m *MemoryStore) IndexWithImportance(namespace, content string, importance int) error {
 	if strings.TrimSpace(content) == "" {
@@ -269,7 +379,7 @@ func (m *MemoryStore) Search(ctx context.Context, query, sessionKey string, limi
 
 // Rebuild walks sessionDir and re-indexes every .md file it finds.
 // Each file is indexed under a session namespace 'session:{filename}'.
-// Does not clear existing entries — existing duplicates may accumulate; run a
+// Does not clear existing entries; existing duplicates may accumulate; run a
 // fresh database if a clean rebuild is required.
 //
 // Returns the count of files successfully indexed.
