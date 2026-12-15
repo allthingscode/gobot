@@ -1,6 +1,26 @@
 # Windows job retained by the wrapper until its process exits.
 function Initialize-WrapperJob {
-    param([switch]$ForceChildAssignment)
+    param(
+        [string]$WrapperPath,
+        [switch]$DedicatedProcess,
+        [switch]$ForceChildAssignment
+    )
+    $selfAssign = [bool]$DedicatedProcess
+    if (-not $selfAssign -and $WrapperPath) {
+        $argsList = [Environment]::GetCommandLineArgs()
+        for ($i = 1; $i -lt $argsList.Length; $i++) {
+            if ($argsList[$i] -ieq '-Command' -or $argsList[$i] -ieq '-c') { break }
+            if ($argsList[$i] -ieq '-File' -and $i + 1 -lt $argsList.Length) {
+                try {
+                    $selfAssign = [string]::Equals(
+                        [IO.Path]::GetFullPath($argsList[$i + 1]),
+                        [IO.Path]::GetFullPath($WrapperPath),
+                        [StringComparison]::OrdinalIgnoreCase)
+                } catch { $selfAssign = $false }
+                break
+            }
+        }
+    }
     try {
         if (-not ('GobotWrapperJob' -as [type])) {
             Add-Type -TypeDefinition @'
@@ -71,14 +91,21 @@ public static class GobotWrapperJob {
         $job = [GobotWrapperJob]::Create()
     } catch {
         Write-Warning "Could not create wrapper job; children may survive wrapper termination: $($_.Exception.Message)"
+        Write-Host "Wrapper job mode: unavailable; continuing without job assignment. (child processes may survive)"
         return [pscustomobject]@{ Handle = $null; AssignChildren = $false }
+    }
+    if (-not $selfAssign) {
+        Write-Host 'Wrapper job mode: per-child assignment.'
+        return [pscustomobject]@{ Handle = $job; AssignChildren = $true }
     }
     try {
         if ($ForceChildAssignment) { throw 'Simulated wrapper assignment failure' }
         [GobotWrapperJob]::AssignCurrent($job)
+        Write-Host 'Wrapper job mode: self-assignment.'
         return [pscustomobject]@{ Handle = $job; AssignChildren = $false }
     } catch {
         Write-Warning "Could not assign wrapper to job; assigning children after start: $($_.Exception.Message)"
+        Write-Host 'Wrapper job mode: per-child assignment.'
         return [pscustomobject]@{ Handle = $job; AssignChildren = $true }
     }
 }

@@ -129,10 +129,14 @@ the soak account first:
 
 ### 1.5 Task registration & baseline
 
-- [ ] Register the task as the soak account: `.\scripts\install_task.ps1`
+- [ ] Register or re-run the installer as the soak account before Day 0: `.\scripts\install_task.ps1`
       (registers "Gobot", `-AtLogOn`, `RestartCount 5`,
       `RestartInterval 2 min`, `RunLevel Highest`). Confirm the printed
-      `GOBOT_STORAGE` line matches your intended storage root.
+      `GOBOT_STORAGE` line matches your intended storage root. An already registered
+      task lacks `-DedicatedProcess` and uses safe per-child assignment, with a small
+      Start-to-Assign gap, until `install_task.ps1` is re-run.
+- [ ] For manual runs, prefer `pwsh -File .\start_gobot.ps1`. Running the script
+      inside an existing shell assigns each child to the job instead of the shell.
 - [ ] Reboot (or log off/on) and confirm gobot starts automatically. Verify the
       startup banner / `gobot ready` line and a fresh `LIVENESS` file appears within
       one heartbeat interval.
