@@ -36,6 +36,7 @@ const (
 	deliveryAbsent    = "absent"
 	deliveryAlert     = "alert"
 	deliverySuccess   = "success"
+	deliveryAnswer    = "answer"
 )
 
 type deliveryAPI struct {
@@ -84,12 +85,12 @@ func TestCronDeliveryTelegram(t *testing.T) {
 			wantErr            string
 			sends              int
 		}{
-			{name: "chat thread", to: "telegram:123:7", response: "answer", sends: 1},
-			{name: "transport", to: "telegram:123:7", response: "answer", sendErr: cause, wantErr: "send cron telegram", sends: 1},
-			{name: "target", to: "telegram:bad", response: "answer", wantErr: "parse cron telegram"},
+			{name: "chat thread", to: "telegram:123:7", response: deliveryAnswer, sends: 1},
+			{name: "transport", to: "telegram:123:7", response: deliveryAnswer, sendErr: cause, wantErr: "send cron telegram", sends: 1},
+			{name: "target", to: "telegram:bad", response: deliveryAnswer, wantErr: "parse cron telegram"},
 			{name: deliveryEmpty, to: "telegram:123:7"},
-			{name: "silent", to: "telegram:123:7", response: "answer", silent: true},
-			{name: deliveryAbsent, response: "answer"},
+			{name: "silent", to: "telegram:123:7", response: deliveryAnswer, silent: true},
+			{name: deliveryAbsent, response: deliveryAnswer},
 		} {
 			t.Run(fmt.Sprintf("%t/%s", specialist, tc.name), func(t *testing.T) {
 				cd, prov, api := deliveryDispatcher(t, tc.response)
@@ -213,7 +214,7 @@ func TestCronDeliveryEmail(t *testing.T) {
 	for _, kind := range []string{"normal", "specialist", deliveryAlert} {
 		for _, mode := range []string{deliveryMissing, deliveryExpired, deliveryForbidden, deliverySuccess, deliveryFallback, deliveryAbsent, deliveryEmpty} {
 			t.Run(kind+"/"+mode, func(t *testing.T) {
-				cd, prov, _ := deliveryDispatcher(t, "answer")
+				cd, prov, _ := deliveryDispatcher(t, deliveryAnswer)
 				if mode == deliveryEmpty {
 					prov.resp = ""
 				}
@@ -291,7 +292,7 @@ func TestBriefingRetryDeliveryOutcome(t *testing.T) {
 				if mode == deliveryEmpty {
 					return "", nil
 				}
-				return "answer", nil
+				return deliveryAnswer, nil
 			}
 			cd.guardHook = func(_, _ string) error { return nil }
 			cd.failureEmailHook = func(_ context.Context, _ cron.Payload, _, body string) {
@@ -300,7 +301,7 @@ func TestBriefingRetryDeliveryOutcome(t *testing.T) {
 					t.Fatal(body)
 				}
 			}
-			cd.retryMorningBriefing(make(chan struct{}), cron.Payload{ID: morningBriefingJobID}, "user@example.com", []time.Duration{0, 0})
+			cd.retryMorningBriefing(context.Background(), cron.Payload{ID: morningBriefingJobID}, "user@example.com", []time.Duration{0, 0})
 			if generations != 1 {
 				t.Fatalf("generations=%d", generations)
 			}

@@ -30,9 +30,29 @@ func shouldRetryMorningBriefingAfterError(err error) bool {
 }
 
 func (cd *CronDispatcher) handleMorningBriefingDispatchFailure(ctx context.Context, p cron.Payload, recipient, sessionKey string, err error) {
-	cd.sendFailureEmail(ctx, p, recipient, buildCronFailureEmailBody(p, sessionKey, err))
+	cd.retryMu.Lock()
+	serviceCtx, closed := cd.retryContext, cd.retryClosed
+	cd.retryMu.Unlock()
+	if closed {
+		return
+	}
+	if serviceCtx == nil {
+		serviceCtx = ctx
+	}
+	if serviceCtx.Err() != nil {
+		return
+	}
+	noticeCtx, cancel := context.WithTimeout(serviceCtx, 30*time.Second)
+	defer cancel()
+	cd.sendFailureEmail(noticeCtx, p, recipient, buildCronFailureEmailBody(p, sessionKey, err))
 	if isMorningBriefingJob(p.ID) && shouldRetryMorningBriefingAfterError(err) {
-		go cd.retryMorningBriefing(cd.shutdownCh, p, recipient, []time.Duration{30 * time.Minute, 90 * time.Minute}) //nolint:gosec // retry intentionally outlives the request context
+		delays := cd.retryDelays
+		if delays == nil {
+			delays = []time.Duration{30 * time.Minute, 90 * time.Minute}
+		}
+		cd.startRetry(func(serviceCtx context.Context) {
+			cd.retryMorningBriefing(serviceCtx, p, recipient, delays)
+		})
 	}
 }
 
@@ -73,52 +93,66 @@ func validateMorningBriefingResponse(response string) error {
 	return nil
 }
 
-func (cd *CronDispatcher) retryMorningBriefing(shutdown <-chan struct{}, p cron.Payload, recipient string, delays []time.Duration) {
+func (cd *CronDispatcher) retryMorningBriefing(serviceCtx context.Context, p cron.Payload, recipient string, delays []time.Duration) {
 	startedAt := time.Now()
 	msg := cd.buildEmailDispatchMessage(p)
 	for i, delay := range delays {
 		slog.Info("cron: morning briefing retry scheduled", "attempt", i+1, "delay", delay)
-		if !waitUntilRetryDelay(shutdown, startedAt, delay) {
+		if !waitUntilRetryDelay(serviceCtx.Done(), startedAt, delay) {
 			slog.Info("cron: morning briefing retry cancelled (shutdown)")
 			return
 		}
 
 		select {
-		case <-shutdown:
+		case <-serviceCtx.Done():
 			slog.Info("cron: morning briefing retry cancelled before attempt", "attempt", i+1)
 			return
 		default:
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-		retryKey := fmt.Sprintf("%s%s:email:%s:retry%d", bot.SessionPrefixCron, morningBriefingJobID, recipient, i+1)
-
-		slog.Info("cron: retrying morning briefing", "session", retryKey, "attempt", i+1)
-		response, err := cd.retryDispatch(ctx, retryKey, msg)
-		if err != nil {
-			cancel()
-			slog.Error("cron: morning briefing retry failed", "err", err, "attempt", i+1)
-			cd.sendRetryFailureEmail(p, recipient, retryKey, err)
-			continue
+		if !cd.attemptMorningBriefingRetry(serviceCtx, p, recipient, msg, i+1) {
+			return
 		}
-		if err := cd.retryEnforceGuards(retryKey, response); err != nil {
-			cancel()
-			slog.Error("cron: morning briefing retry failed validation", "err", err, "attempt", i+1)
-			cd.sendRetryFailureEmail(p, recipient, retryKey, err)
-			continue
-		}
-		if response != "" {
-			if err := cd.sendEmailResponse(ctx, p, recipient, response); err != nil {
-				cancel()
-				slog.Error("cron: morning briefing retry delivery failed", "attempt", i+1, "err", err)
-				cd.sendRetryFailureEmail(p, recipient, retryKey, err)
-				return
-			}
-			slog.Info("cron: morning briefing retry email delivered", "attempt", i+1)
-		}
-		cancel()
-		return
 	}
+}
+
+func (cd *CronDispatcher) attemptMorningBriefingRetry(serviceCtx context.Context, p cron.Payload, recipient, msg string, attempt int) bool {
+	ctx, cancel := context.WithTimeout(serviceCtx, 20*time.Minute)
+	retryKey := fmt.Sprintf("%s%s:email:%s:retry%d", bot.SessionPrefixCron, morningBriefingJobID, recipient, attempt)
+
+	slog.Info("cron: retrying morning briefing", "session", retryKey, "attempt", attempt)
+	response, err := cd.retryDispatch(ctx, retryKey, msg)
+	if serviceCtx.Err() != nil {
+		cancel()
+		return false
+	}
+	if err != nil {
+		cancel()
+		slog.Error("cron: morning briefing retry failed", "err", err, "attempt", attempt)
+		cd.sendRetryFailureEmail(serviceCtx, p, recipient, retryKey, err)
+		return true
+	}
+	if err := cd.retryEnforceGuards(retryKey, response); err != nil {
+		cancel()
+		slog.Error("cron: morning briefing retry failed validation", "err", err, "attempt", attempt)
+		cd.sendRetryFailureEmail(serviceCtx, p, recipient, retryKey, err)
+		return true
+	}
+	if serviceCtx.Err() != nil {
+		cancel()
+		return false
+	}
+	if response != "" {
+		if err := cd.sendEmailResponse(ctx, p, recipient, response); err != nil {
+			cancel()
+			slog.Error("cron: morning briefing retry delivery failed", "attempt", attempt, "err", err)
+			cd.sendRetryFailureEmail(serviceCtx, p, recipient, retryKey, err)
+			return false
+		}
+		slog.Info("cron: morning briefing retry email delivered", "attempt", attempt)
+	}
+	cancel()
+	return false
 }
 
 func waitUntilRetryDelay(shutdown <-chan struct{}, startedAt time.Time, targetDelay time.Duration) bool {
@@ -154,8 +188,11 @@ func (cd *CronDispatcher) retryEnforceGuards(retryKey, response string) error {
 	return cd.enforceMorningBriefingGuards(retryKey, response)
 }
 
-func (cd *CronDispatcher) sendRetryFailureEmail(p cron.Payload, recipient, retryKey string, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (cd *CronDispatcher) sendRetryFailureEmail(serviceCtx context.Context, p cron.Payload, recipient, retryKey string, err error) {
+	if serviceCtx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(serviceCtx, 30*time.Second)
 	defer cancel()
 	cd.sendFailureEmail(ctx, p, recipient, buildCronFailureEmailBody(p, retryKey, fmt.Errorf("retry also failed: %w", err)))
 }
