@@ -109,7 +109,7 @@ func TestDrainGoroutines(t *testing.T) {
 		wg.Add(1)
 		go func() { defer wg.Done(); <-release }()
 		done := make(chan struct{})
-		go func() { DrainGoroutines(&wg, time.Hour); close(done) }()
+		go func() { _ = DrainGoroutines(&wg, time.Hour); close(done) }()
 		synctest.Wait()
 		select {
 		case <-done:
@@ -120,7 +120,7 @@ func TestDrainGoroutines(t *testing.T) {
 		<-done
 		wg.Wait()
 		wg.Add(1)
-		DrainGoroutines(&wg, time.Hour) // Virtual timeout while the test owns the unfinished work.
+		_ = DrainGoroutines(&wg, time.Hour) // Virtual timeout while the test owns the unfinished work.
 		wg.Done()
 		synctest.Wait()
 	})
@@ -181,8 +181,8 @@ func TestWaitForShutdown_DrainTimeout(t *testing.T) {
 	}
 	select {
 	case err := <-result:
-		if err != nil {
-			t.Errorf("drain timeout introduced an error: %v", err)
+		if !errors.Is(err, ErrDrainTimeout) {
+			t.Errorf("expected drain timeout, got: %v", err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("shutdown exceeded its injected drain budget")

@@ -214,8 +214,11 @@ func startHeartbeat(ctx context.Context, cfg *config.Config, token string, sende
 	slog.Info("gobot: heartbeat runner started")
 }
 
+// ErrDrainTimeout indicates that background tasks still own shared resources.
+var ErrDrainTimeout = errors.New("background goroutine drain timed out")
+
 // DrainGoroutines waits for all registered background tasks to complete or times out.
-func DrainGoroutines(wg *sync.WaitGroup, timeout time.Duration) {
+func DrainGoroutines(wg *sync.WaitGroup, timeout time.Duration) error {
 	done := make(chan struct{})
 	go func() {
 		wg.Wait()
@@ -224,8 +227,10 @@ func DrainGoroutines(wg *sync.WaitGroup, timeout time.Duration) {
 	select {
 	case <-done:
 		slog.Info("gobot: drain complete, proceeding to shutdown")
+		return nil
 	case <-time.After(timeout):
 		slog.Warn("gobot: drain timed out forcing exit", "timeout", timeout)
+		return ErrDrainTimeout
 	}
 }
 

@@ -114,7 +114,7 @@ func TestLiveProbes_Coverage(t *testing.T) {
 
 func TestDrainGoroutines_Coverage(t *testing.T) {
 	var wg sync.WaitGroup
-	DrainGoroutines(&wg, 1*time.Millisecond)
+	_ = DrainGoroutines(&wg, 1*time.Millisecond)
 }
 
 func TestStartHeartbeat_Coverage(t *testing.T) {

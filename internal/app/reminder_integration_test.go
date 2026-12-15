@@ -102,7 +102,7 @@ func TestReminderRuntimePlainDeliveryAndJoin(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			runtime.start(ctx, make(chan error, 1))
+			runtime.start(ctx, make(chan error, 1), nil)
 			select {
 			case params := <-caller.params:
 				assertPlainReminder(t, params, text)
@@ -174,7 +174,7 @@ func TestReminderRuntimeRevokedAuthorization(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			runtime.start(ctx, make(chan error, 1))
+			runtime.start(ctx, make(chan error, 1), nil)
 			awaitReminderState(t, runtime.store, owner, reminder.Failed)
 			cancel()
 			<-runtime.done
@@ -256,7 +256,7 @@ func checkReminderHooks(t *testing.T, name, action string) {
 	auth.cfg.Channels.Telegram.HITL = action != "hook override"
 	tools := reminderTestTools(t, auth)
 	args, owner := reminderCreateArgs(), (reminder.Owner{ChatID: 123, SenderID: 123})
-	const messageText = "hello 世界\n`reminder`"
+	const messageText = "hello ä¸–ç•Œ\n`reminder`"
 	args["text"] = messageText
 	fixed := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	if name == createSeriesName || name == cancelSeriesName {

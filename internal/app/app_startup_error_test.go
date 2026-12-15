@@ -436,7 +436,7 @@ func TestConsolidationTimeoutRetainsStoresAndSubsystemError(t *testing.T) {
 	if cleaned != 0 {
 		t.Fatal("disposed stores after timeout")
 	}
-	if !strings.Contains(logs.String(), "retaining memory and vector stores") {
+	if !strings.Contains(logs.String(), "retaining shared resources") {
 		t.Fatalf("missing retained-store event: %s", logs.String())
 	}
 	if err := f.store.Index("session:session", "still open after timeout"); err != nil {
