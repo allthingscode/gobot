@@ -213,6 +213,10 @@ concrete on-disk or OS artifact gobot actually produces.
   `run: retaining shared resources; workers still active`. Record it in the daily log
   as an unclean stop, not a crash; investigate only if it recurs.
 
+- **Critical worker exit is a fault.** A `critical worker stopped: <name>` error
+  means a required service ended unexpectedly. The wrapper restarts gobot after
+  the non-zero exit; a repeating line indicates a crash loop to investigate.
+
 ---
 
 ## 3. Daily Operator Routine (~5 minutes, read-only)

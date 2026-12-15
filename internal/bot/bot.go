@@ -1,6 +1,6 @@
 // Package bot provides a Telegram polling bot runtime with resilience features.
 // It is the Go equivalent of TelegramPatch in strategery/patches/telegram.py.
-// This package contains pure logic and interfaces only — no Telegram SDK dependency.
+// This package contains pure logic and interfaces only - no Telegram SDK dependency.
 // The concrete telego adapter (TgAPI) lives in internal/app/telegram.go.
 package bot
 
@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -121,10 +122,11 @@ func UserID(chatID, senderID int64) string {
 
 // Bot is the Telegram polling runtime.
 type Bot struct {
-	api        API
-	handler    Handler
-	tracer     *observability.DispatchTracer
-	retryTimer func(time.Duration) (<-chan time.Time, func())
+	api              API
+	handler          Handler
+	tracer           *observability.DispatchTracer
+	retryTimer       func(time.Duration) (<-chan time.Time, func())
+	onPollingFailure func(error)
 }
 
 // New creates a Bot backed by the given API and Handler.
@@ -135,6 +137,11 @@ func New(api API, handler Handler) *Bot {
 // SetTracer configures the observability tracer for the bot.
 func (b *Bot) SetTracer(t *observability.DispatchTracer) {
 	b.tracer = t
+}
+
+// SetPollingFailureHandler reports an unexpected polling-loop exit before draining handlers.
+func (b *Bot) SetPollingFailureHandler(report func(error)) {
+	b.onPollingFailure = report
 }
 
 // SessionKey returns the routing key for a message.
@@ -198,19 +205,35 @@ func (b *Bot) Run(ctx context.Context) error {
 	var work sync.WaitGroup
 
 	g.Go(func() error {
-		return b.runCallbackLoop(ctx, &work)
+		return runPollingLoop(ctx, "callbacks", func() error { return b.runCallbackLoop(ctx, &work) })
 	})
 
 	g.Go(func() error {
-		return b.runUpdateLoop(ctx, &work)
+		return runPollingLoop(ctx, "updates", func() error { return b.runUpdateLoop(ctx, &work) })
 	})
 
 	err := g.Wait()
+	if err != nil && b.onPollingFailure != nil {
+		b.onPollingFailure(err)
+	}
 	work.Wait()
 	if err != nil {
 		return fmt.Errorf("errgroup wait: %w", err)
 	}
 	return nil
+}
+
+func runPollingLoop(ctx context.Context, name string, run func() error) (err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			err = fmt.Errorf("%s polling panic: %v\n%s", name, value, debug.Stack())
+		}
+	}()
+	err = run()
+	if err == nil && ctx.Err() == nil {
+		return fmt.Errorf("%s polling loop returned unexpectedly", name)
+	}
+	return err
 }
 
 // runCallbackLoop manages the lifecycle of the callback polling channel.

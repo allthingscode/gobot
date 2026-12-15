@@ -26,6 +26,7 @@ import (
 // When authToken is empty the dashboard has no authentication, so it is bound to a
 // loopback interface only and a warning is logged; remote access requires a configured token.
 func StartDashboard(ctx context.Context, addr, authToken string, hub *dashboard.Hub, wg *sync.WaitGroup, startErr chan<- error) (string, error) {
+	ctx = ensureCriticalWorkers(ctx, startErr)
 	if authToken == "" {
 		bind := dashboardBindAddr(addr, authToken)
 		if bind != addr {
@@ -37,7 +38,11 @@ func StartDashboard(ctx context.Context, addr, authToken string, hub *dashboard.
 		}
 	}
 	srv := dashboard.NewServer(hub, addr, authToken)
-	listener, err := srv.Listen(ctx)
+	listen := srv.Listen
+	if workers, ok := ctx.Value(criticalWorkerKey{}).(*criticalWorkers); ok && workers.listenDashboard != nil {
+		listen = workers.listenDashboard
+	}
+	listener, err := listen(ctx)
 	if err != nil {
 		reportStartupFailure(ctx, startErr, "dashboard", err)
 		return "", fmt.Errorf("start dashboard: %w", err)
@@ -49,12 +54,9 @@ func StartDashboard(ctx context.Context, addr, authToken string, hub *dashboard.
 	actualAddr := listener.Addr().String()
 	wg.Add(1)
 	go func() {
-		defer RecoverWithStack("dashboard")
 		defer wg.Done()
-		if err := srv.Serve(ctx, listener); err != nil {
-			slog.Error("dashboard: failure", "err", err)
-			reportStartupFailure(ctx, startErr, "dashboard", err)
-		}
+		defer func() { _ = listener.Close() }()
+		runCriticalWorker(ctx, "dashboard", func() error { return srv.Serve(ctx, listener) })
 	}()
 	return actualAddr, nil
 }
@@ -92,6 +94,7 @@ func isLoopbackHost(host string) bool {
 
 // StartGateway starts the HTTP gateway server in a separate goroutine.
 func StartGateway(ctx context.Context, cfg *config.Config, store agent.CheckpointStore, memStore *memory.MemoryStore, gateHandler bot.Handler, hub *dashboard.Hub, wg *sync.WaitGroup, startErr chan<- error, readiness *Readiness) {
+	ctx = ensureCriticalWorkers(ctx, startErr)
 	mgr, _ := store.(*agentctx.CheckpointManager)
 	res := dash.Resources{
 		Config:      cfg,
@@ -110,12 +113,13 @@ func StartGateway(ctx context.Context, cfg *config.Config, store agent.Checkpoin
 	}
 	wg.Add(1)
 	go func() {
-		defer RecoverWithStack("gateway")
 		defer wg.Done()
-		if err := srv.ListenAndServe(ctx); err != nil {
-			slog.Error("gateway: failure", "err", err)
-			reportStartupFailure(ctx, startErr, "gateway", err)
-		}
+		runCriticalWorker(ctx, "gateway", func() error {
+			if workers, ok := ctx.Value(criticalWorkerKey{}).(*criticalWorkers); ok && workers.listenGateway != nil {
+				return srv.Serve(ctx, workers.listenGateway())
+			}
+			return srv.ListenAndServe(ctx)
+		})
 	}()
 }
 
@@ -148,16 +152,14 @@ func StartTelegramBot(ctx context.Context, api bot.API, gateHandler bot.Handler,
 		return nil
 	}
 	b := bot.New(api, gateHandler)
+	b.SetPollingFailureHandler(func(err error) { reportCriticalWorker(ctx, "telegram-bot", err) })
 	if tracer != nil {
 		b.SetTracer(tracer)
 	}
 	wg.Add(1)
 	go func() {
-		defer RecoverWithStack("telegram-bot")
 		defer wg.Done()
-		if err := b.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("telegram: bot runtime failure", "err", err)
-		}
+		runCriticalWorker(ctx, "telegram-bot", func() error { return b.Run(ctx) })
 	}()
 	slog.Info("gobot: telegram bot started")
 	return b
@@ -172,9 +174,8 @@ func StartCron(ctx context.Context, cfg *config.Config, stack *AgentStack, b *bo
 	cd := NewCronDispatcher(cfg, mgr, stack, b, tmgr)
 	wg.Add(1)
 	go func() {
-		defer RecoverWithStack("cron-dispatcher")
 		defer wg.Done()
-		cd.Run(ctx)
+		runCriticalWorker(ctx, "cron-dispatcher", func() error { return cd.Run(ctx) })
 	}()
 	slog.Info("gobot: cron dispatcher started")
 	return mgr
@@ -204,12 +205,14 @@ func startHeartbeat(ctx context.Context, cfg *config.Config, token string, sende
 	hb := NewHeartbeatRunner(cfg, token, sender)
 	wg.Add(1)
 	go func() {
-		defer RecoverWithStack("heartbeat-runner")
 		defer wg.Done()
-		if entered != nil {
-			entered()
-		}
-		hb.Run(ctx)
+		runCriticalWorker(ctx, "heartbeat-runner", func() error {
+			if entered != nil {
+				entered()
+			}
+			hb.Run(ctx)
+			return nil
+		})
 	}()
 	slog.Info("gobot: heartbeat runner started")
 }

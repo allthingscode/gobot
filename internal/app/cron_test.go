@@ -32,7 +32,9 @@ func TestCronDispatcherRunTreatsContextCancellationAsGraceful(t *testing.T) { //
 	cancel()
 
 	cd := &CronDispatcher{storageRoot: t.TempDir()}
-	cd.Run(ctx)
+	if err := cd.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("CronDispatcher.Run: %v", err)
+	}
 
 	if strings.Contains(buf.String(), "cron: scheduler exited with error") {
 		t.Fatalf("CronDispatcher.Run logged scheduler error on graceful shutdown: %s", buf.String())
