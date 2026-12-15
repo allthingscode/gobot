@@ -1,13 +1,13 @@
 # Gobot - Startup Script
-# Usage: .\start_gobot.ps1
+# Usage: pwsh -File .\start_gobot.ps1 (scheduled task adds -DedicatedProcess)
 
-param([switch]$CheckBinaryOnly)
+param([switch]$CheckBinaryOnly, [switch]$DedicatedProcess)
 . (Join-Path $PSScriptRoot 'scripts/check_selected_binary.ps1')
 if ($CheckBinaryOnly) {
     exit (Invoke-SelectedBinaryCheck -ProjectRoot $PSScriptRoot)
 }
 . (Join-Path $PSScriptRoot 'scripts/wrapper_job.ps1')
-$wrapperJob = Initialize-WrapperJob
+$wrapperJob = Initialize-WrapperJob -WrapperPath $PSCommandPath -DedicatedProcess:$DedicatedProcess
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $AppPath = $PSScriptRoot

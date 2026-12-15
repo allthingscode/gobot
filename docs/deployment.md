@@ -50,7 +50,7 @@ systemctl --user enable --now gobot
 journalctl --user -u gobot -f
 ```
 
-> **Encryption key:** The key at `~/.config/gobot/encryption.key` is separate from your data directory. Back it up to a password manager or secure location — if it is lost, all stored secrets become permanently unrecoverable. See [Security & Secrets](security.md#4-criticality-of-encryptionkey-non-windows).
+> **Encryption key:** The key at `~/.config/gobot/encryption.key` is separate from your data directory. Back it up to a password manager or secure location - if it is lost, all stored secrets become permanently unrecoverable. See [Security & Secrets](security.md#4-criticality-of-encryptionkey-non-windows).
 
 ### Option B: System Service (for servers or headless machines)
 
@@ -155,13 +155,13 @@ launchctl load ~/Library/LaunchAgents/com.gobot.agent.plist
 tail -f ~/gobot_data/logs/gobot.log
 ```
 
-> **Encryption key:** Back up `~/.config/gobot/encryption.key` separately — losing it makes all stored secrets permanently unrecoverable.
+> **Encryption key:** Back up `~/.config/gobot/encryption.key` separately - losing it makes all stored secrets permanently unrecoverable.
 
 ---
 
 ## Windows Deployment (Task Scheduler)
 
-On Windows, the `start_gobot.ps1` script provides built-in restart logic and is the preferred way to run Gobot persistently.
+On Windows, the `start_gobot.ps1` script provides built-in restart logic and is the preferred way to run Gobot persistently. For manual runs, prefer `pwsh -File .\start_gobot.ps1`. When run inside an existing shell without `-DedicatedProcess`, it assigns each child to the job after starting it, leaving the shell outside the job; there is a small Start-to-Assign gap.
 
 ### 1. Preparation
 Build, then explicitly check the executable before human launch or registration.
@@ -231,7 +231,7 @@ You can use the provided script to check for errors:
 
 If you rely on `GOBOT_STORAGE` (rather than `config.json`) to point at a custom path such as `D:\GobotData`, a scheduled task that does not see that variable falls back to `$GOBOT_HOME/data` when `GOBOT_HOME` is set, or `~/gobot_data` otherwise. The result is a **split-brain layout**: your interactive runs use `D:\GobotData` while the scheduled run uses a different default, so databases, logs, the secrets vault, and cron jobs end up in two locations.
 
-**Automatic capture via `install_task.ps1`:** The provided `scripts\install_task.ps1` registration script handles this for you. At registration time it reads the current session's `GOBOT_STORAGE` and, if set, bakes it directly into the task's command line (`-Command "$env:GOBOT_STORAGE='<value>'; & '<start_gobot.ps1>'"`). After registration it prints a confirmation, e.g. `Task created with GOBOT_STORAGE=D:\GobotData`. If `GOBOT_STORAGE` is unset, it tells you the task will use the default storage root.
+**Automatic capture via `install_task.ps1`:** The provided `scripts\install_task.ps1` registration script handles this for you. At registration time it reads the current session's `GOBOT_STORAGE` and, if set, bakes it directly into the task's command line (`-Command "$env:GOBOT_STORAGE='<value>'; & '<start_gobot.ps1>' -DedicatedProcess"`). After registration it prints a confirmation, e.g. `Task created with GOBOT_STORAGE=D:\GobotData`. If `GOBOT_STORAGE` is unset, it tells you the task will use the default storage root.
 
 ```powershell
 # Set your custom path, then register the task so it is captured:
@@ -293,7 +293,7 @@ Each job retains one next-run timestamp. Preserving an overdue timestamp allows 
 
 Before requesting work manually, check the job's execution state, logs and output: an overdue persisted job may already have run after restart. Repeating its request can duplicate work. If the work is still needed, use one of the options below.
 
-#### Option A — Ask the bot to run it now (recommended)
+#### Option A - Ask the bot to run it now (recommended)
 
 After checking for an already recovered execution, ask Gobot to do the work from Telegram or a local CLI chat session:
 
@@ -310,7 +310,7 @@ Run my morning briefing now.
 
 This requests the work in the current session without changing the recurring schedule. Check the response or output to confirm the result; requesting work does not guarantee successful delivery.
 
-#### Option B — Force the next scheduled run to be due (advanced)
+#### Option B - Force the next scheduled run to be due (advanced)
 
 The durable store is `<storage root>/workspace/jobs.json`. Resolve the actual storage root using the [storage precedence above](#5-environment-variable-inheritance-important): `runtime.storage_root`, then `GOBOT_STORAGE`, then `$GOBOT_HOME/data`, then `~/gobot_data`. Do not assume `GOBOT_STORAGE` is set or that your interactive shell uses the service's store.
 
@@ -344,7 +344,7 @@ The overdue case attempts today's briefing once, even if several days were misse
 
 ## Environment Variables & Docker
 
-All sensitive values can be supplied entirely via environment variables — no secrets in config.json is required. This is the right approach for containers and CI pipelines.
+All sensitive values can be supplied entirely via environment variables - no secrets in config.json is required. This is the right approach for containers and CI pipelines.
 
 | Variable | Purpose |
 |---|---|
@@ -387,6 +387,6 @@ To update a deployed instance:
 ### Backups
 Always backup the following:
 1. **Database:** `gobot.db` and `memory.db` in your `GOBOT_STORAGE` directory (default `~/gobot_data/`).
-2. **Linux/macOS encryption key:** `~/.config/gobot/encryption.key` (or `$GOBOT_ENCRYPTION_KEY_FILE` if overridden). **This file is not inside your data directory.** Back it up separately — e.g., export to a password manager. If it is lost, all secrets stored via `gobot secrets set` become permanently unrecoverable.
+2. **Linux/macOS encryption key:** `~/.config/gobot/encryption.key` (or `$GOBOT_ENCRYPTION_KEY_FILE` if overridden). **This file is not inside your data directory.** Back it up separately - e.g., export to a password manager. If it is lost, all secrets stored via `gobot secrets set` become permanently unrecoverable.
 3. **Windows:** The secrets vault is tied to your Windows user account via DPAPI. Ensure you retain access to that user profile; the vault cannot be decrypted on a different account or machine.
 4. **Config:** `~/.gobot/config.json` (or `$GOBOT_HOME/.gobot/config.json` if `GOBOT_HOME` is set).

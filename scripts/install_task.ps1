@@ -42,9 +42,12 @@ if ($GobotStorage) {
     $EnvPrefix = "`$env:GOBOT_STORAGE='$EscapedStorage'; "
 }
 
+. (Join-Path $PSScriptRoot 'task_arguments.ps1')
+$TaskArguments = Get-GobotTaskArguments -ScriptPath $ScriptPath -EnvPrefix $EnvPrefix
+
 $action = New-ScheduledTaskAction `
     -Execute "powershell.exe" `
-    -Argument "-NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command `"$EnvPrefix& '$ScriptPath'`""
+    -Argument $TaskArguments
 
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 
