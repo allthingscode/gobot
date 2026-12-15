@@ -334,6 +334,11 @@ gobot is designed to survive transient network loss without restarting:
 
 ## 6. Rollback Plan for Mid-Run Failure
 
+`Stop-ScheduledTask -TaskName "Gobot"` hard-stops the wrapper and gobot without
+a graceful drain. Durable state treats this as a crash. For a graceful stop, use
+Ctrl+C in the wrapper's console. After a task stop, confirm gobot has exited
+before restarting the task; investigate any job-assignment warning if it survives.
+
 If a rollback trigger fires, the soak result is **FAIL** (or, for a clean re-baseline,
 a documented restart). Record the trigger, timestamp, evidence, and action in the
 soak log before doing anything. The deployment is documentation/config-driven and the

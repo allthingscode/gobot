@@ -55,6 +55,10 @@ jobs:
               if: runner.os == 'Windows'
               shell: powershell
               run: powershell.exe -NoProfile -File scripts/check_security_test.ps1
+            - name: Wrapper job termination regression
+              if: runner.os == 'Windows'
+              shell: pwsh
+              run: pwsh -NoProfile -File scripts/wrapper_job_test.ps1
             - name: Scan production sources
               shell: pwsh
               run: ./scripts/check_security.ps1
