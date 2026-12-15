@@ -6,6 +6,8 @@ param([switch]$CheckBinaryOnly)
 if ($CheckBinaryOnly) {
     exit (Invoke-SelectedBinaryCheck -ProjectRoot $PSScriptRoot)
 }
+. (Join-Path $PSScriptRoot 'scripts/wrapper_job.ps1')
+$wrapperJob = Initialize-WrapperJob
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $AppPath = $PSScriptRoot
@@ -110,12 +112,21 @@ Write-Host "--- Waiting for network availability ---" -ForegroundColor Cyan
 Wait-ForNetwork
 
 Write-Host "--- Running secrets pre-flight (gobot secrets test) ---" -ForegroundColor Cyan
-& $GobotExe secrets test
-if ($LASTEXITCODE -ne 0) {
-    $msg = "Pre-flight failed: 'gobot secrets test' exited with code $LASTEXITCODE. Ensure this task runs under the same Windows account used for gobot authorize/reauth."
+$preflightExit = 0
+if ($wrapperJob.AssignChildren) {
+    $preflight = Start-Process -FilePath $GobotExe -ArgumentList 'secrets', 'test' -NoNewWindow -PassThru
+    Add-WrapperJobChild $wrapperJob $preflight.Id
+    $preflight.WaitForExit()
+    $preflightExit = $preflight.ExitCode
+} else {
+    & $GobotExe secrets test
+    $preflightExit = $LASTEXITCODE
+}
+if ($preflightExit -ne 0) {
+    $msg = "Pre-flight failed: 'gobot secrets test' exited with code $preflightExit. Ensure this task runs under the same Windows account used for gobot authorize/reauth."
     Write-Host $msg -ForegroundColor Red
     Write-StartupLog $msg
-    exit $LASTEXITCODE
+    exit $preflightExit
 }
 Write-Host "Secrets pre-flight passed." -ForegroundColor Green
 
@@ -126,6 +137,7 @@ try {
         
         # Start gobot and capture its PID
         $process = Start-Process -FilePath $GobotExe -ArgumentList "run" -NoNewWindow -PassThru
+        Add-WrapperJobChild $wrapperJob $process.Id
         $process.Id | Out-File $LockFile -Encoding utf8
         
         # Wait for the process to exit
