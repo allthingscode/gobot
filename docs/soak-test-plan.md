@@ -207,6 +207,11 @@ concrete on-disk or OS artifact gobot actually produces.
   (at logon) while crash recovery happens inside the script; Task Scheduler-level
   restarts (its `RestartCount 5`) firing repeatedly indicates the wrapper itself is
   exiting and must be investigated.
+- **Drain-timeout exit is not a crash.** Since B-080, a shutdown whose five-second
+  background drain expires exits with code 1 and prints
+  `Error: background goroutine drain timed out`, preceded in the log by
+  `run: retaining shared resources; workers still active`. Record it in the daily log
+  as an unclean stop, not a crash; investigate only if it recurs.
 
 ---
 
