@@ -598,11 +598,11 @@ func TestExecuteToolInnerBranches(t *testing.T) {
 	t.Parallel()
 
 	runner := &AgentRunner{ToolsByName: map[string]Tool{
-		"ok":    fakeTool{name: "ok", resp: "done"},
+		"ok":    fakeTool{name: "ok", resp: registryFaultDone},
 		"panic": fakeTool{name: "panic", panic: true},
 	}}
 	got, err := runner.executeTool(context.Background(), "session", "user", "", "ok", map[string]any{"x": 1}, "")
-	if err != nil || got != "done" {
+	if err != nil || got != registryFaultDone {
 		t.Fatalf("executeTool success = %q, %v", got, err)
 	}
 	if _, err := runner.executeToolInner(context.Background(), "session", "user", "missing", nil); err == nil || !strings.Contains(err.Error(), "unknown tool") {

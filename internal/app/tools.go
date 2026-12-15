@@ -320,17 +320,28 @@ func (r *ToolRegistry) getPath(sessionKey string) string {
 	return filepath.Join(r.storageDir, safeKey, "tool_registry.json")
 }
 
+type registryCheckError struct {
+	path string
+	err  error
+}
+
+func (e *registryCheckError) Error() string {
+	return fmt.Sprintf("tool registry %s cannot be read: %v. Inspect the file and move it aside to recover; previously recorded actions may repeat", e.path, e.err)
+}
+
+func (e *registryCheckError) Unwrap() error { return e.err }
+
 // Check verifies if an executionID has already been recorded for the session.
-func (r *ToolRegistry) Check(sessionKey, executionID string) (string, bool) {
+func (r *ToolRegistry) Check(sessionKey, executionID string) (result string, found bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	data, err := r.load(sessionKey)
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 	res, ok := data.Executions[executionID]
-	return res, ok
+	return res, ok, nil
 }
 
 // Store records a successful tool execution result for an executionID.
@@ -338,12 +349,9 @@ func (r *ToolRegistry) Store(sessionKey, executionID, result string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if err := r.migrate(sessionKey); err != nil {
-		return err
-	}
-	data, err := r.read(sessionKey)
+	data, err := r.load(sessionKey)
 	if err != nil {
-		data = &toolRegistryData{Executions: make(map[string]string)}
+		return err
 	}
 	data.Executions[executionID] = result
 	return r.save(sessionKey, data)
@@ -367,12 +375,18 @@ func (r *ToolRegistry) migrate(sessionKey string) error {
 func (r *ToolRegistry) read(sessionKey string) (*toolRegistryData, error) {
 	path := r.getPath(sessionKey)
 	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return &toolRegistryData{Executions: make(map[string]string)}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read registry: %w", err)
 	}
 	var data toolRegistryData
 	if err := json.Unmarshal(b, &data); err != nil {
 		return nil, fmt.Errorf("unmarshal registry: %w", err)
+	}
+	if data.Executions == nil {
+		return nil, errors.New("invalid registry: executions missing or null")
 	}
 	return &data, nil
 }
@@ -390,23 +404,31 @@ func (r *ToolRegistry) save(sessionKey string, data *toolRegistryData) error {
 
 // checkIdempotency returns a cached result and true if the execution ID was
 // already recorded, preventing duplicate side effects.
-func checkIdempotency(registry *ToolRegistry, toolName, sessionKey, executionID string) (string, bool) {
+func checkIdempotency(registry *ToolRegistry, toolName, sessionKey, executionID string) (result string, found bool, err error) {
 	if executionID == "" || registry == nil {
-		return "", false
+		return "", false, nil
 	}
-	if result, ok := registry.Check(sessionKey, executionID); ok {
+	result, found, err = registry.Check(sessionKey, executionID)
+	if err != nil {
+		failure := &registryCheckError{path: registry.getPath(sessionKey), err: err}
+		slog.Error(toolName+": idempotency check failed", "err", failure)
+		return "", false, failure
+	}
+	if found {
 		slog.Info(toolName+": idempotency hit", "session", sessionKey, "execution_id", executionID)
-		return result, true
 	}
-	return "", false
+	return result, found, nil
 }
 
 // storeIdempotency records a successful tool execution result for an executionID.
-func storeIdempotency(registry *ToolRegistry, toolName, sessionKey, executionID, result string) {
+func storeIdempotency(registry *ToolRegistry, toolName, sessionKey, executionID, result string) string {
 	if executionID == "" || registry == nil {
-		return
+		return result
 	}
-	if storeErr := registry.Store(sessionKey, executionID, result); storeErr != nil {
-		slog.Warn(toolName+": failed to store idempotency result", "err", storeErr)
+	if err := registry.Store(sessionKey, executionID, result); err != nil {
+		path := registry.getPath(sessionKey)
+		slog.Error(toolName+": failed to store idempotency result", "path", path, "err", err)
+		return result + fmt.Sprintf("\nWarning: the action completed, but its record could not be saved in %s; a retry may repeat it.", path)
 	}
+	return result
 }

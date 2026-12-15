@@ -75,8 +75,12 @@ func (t *shellExecTool) Execute(ctx context.Context, sessionKey, userID string, 
 	}
 
 	executionID, _ := args["execution_id"].(string)
-	if result, hit := checkIdempotency(t.registry, shellExecToolName, sessionKey, executionID); hit {
-		return result, nil
+	cached, hit, err := checkIdempotency(t.registry, shellExecToolName, sessionKey, executionID)
+	if err != nil {
+		return "", err
+	}
+	if hit {
+		return cached, nil
 	}
 
 	workspaceRoot := t.cfg.WorkspacePath(userID)
@@ -123,9 +127,7 @@ func (t *shellExecTool) Execute(ctx context.Context, sessionKey, userID string, 
 		output = output[:shellMaxOutput] + "\n[output truncated]"
 	}
 
-	storeIdempotency(t.registry, shellExecToolName, sessionKey, executionID, output)
-
-	return output, nil
+	return storeIdempotency(t.registry, shellExecToolName, sessionKey, executionID, output), nil
 }
 
 func (t *shellExecTool) isSubpath(root, target string) bool {
