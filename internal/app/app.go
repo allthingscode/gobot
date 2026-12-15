@@ -172,6 +172,7 @@ func runInitializedAgentLoopWithReady(ctx context.Context, cfg *config.Config, s
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	startErr := make(chan error, 2)
+	ctx = withCriticalWorkers(ctx, startErr)
 	readiness := NewReadiness()
 
 	store := runtimeCheckpointStore(cfg.StorageRoot())
@@ -383,7 +384,6 @@ func waitForShutdownTrigger(ctx context.Context, cancel context.CancelFunc, wg *
 	case <-ctx.Done():
 		slog.Info("gobot: context canceled, shutting down")
 	case err := <-startErr:
-		slog.Error("gobot: critical subsystem failed to start, shutting down", "err", err)
 		subsystemErr = err
 	}
 
@@ -395,5 +395,12 @@ func waitForShutdownTrigger(ctx context.Context, cancel context.CancelFunc, wg *
 
 	// Let cancellation-dependent workers begin cleanup within the drain budget.
 	cancel()
-	return errors.Join(subsystemErr, DrainGoroutines(wg, drainTimeout))
+	drainErr := DrainGoroutines(wg, drainTimeout)
+	if subsystemErr == nil {
+		select {
+		case subsystemErr = <-startErr:
+		default:
+		}
+	}
+	return errors.Join(subsystemErr, drainErr)
 }

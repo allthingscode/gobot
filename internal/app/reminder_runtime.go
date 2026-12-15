@@ -76,6 +76,7 @@ func (r *reminderRuntime) start(ctx context.Context, startErr chan<- error, wg *
 	if r == nil {
 		return
 	}
+	ctx = ensureCriticalWorkers(ctx, startErr)
 	workerCtx, cancel := context.WithCancel(ctx)
 	r.cancel, r.done = cancel, make(chan struct{})
 	if wg != nil {
@@ -86,9 +87,7 @@ func (r *reminderRuntime) start(ctx context.Context, startErr chan<- error, wg *
 			defer wg.Done()
 		}
 		defer close(r.done)
-		if err := r.worker.Run(workerCtx); err != nil {
-			reportStartupFailure(workerCtx, startErr, "reminders", err)
-		}
+		runCriticalWorker(workerCtx, "reminders", func() error { return r.worker.Run(workerCtx) })
 	}()
 }
 

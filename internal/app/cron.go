@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -78,7 +77,7 @@ func NewCronDispatcher(cfg *config.Config, mgr *agent.SessionManager, stack *Age
 }
 
 // Run starts the cron scheduler and blocks until ctx is canceled.
-func (cd *CronDispatcher) Run(ctx context.Context) {
+func (cd *CronDispatcher) Run(ctx context.Context) error {
 	serviceCtx, cancel := context.WithCancel(ctx)
 	cd.retryMu.Lock()
 	cd.retryContext = serviceCtx
@@ -92,9 +91,10 @@ func (cd *CronDispatcher) Run(ctx context.Context) {
 		filepath.Join(cd.storageRoot, "workspace", "jobs"),
 		cd,
 	)
-	if err := scheduler.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		slog.Error("cron: scheduler exited with error", "err", err)
+	if err := scheduler.Run(ctx); err != nil {
+		return fmt.Errorf("cron scheduler: %w", err)
 	}
+	return nil
 }
 
 // startRetry enrolls work before shutdown can begin waiting for retries.

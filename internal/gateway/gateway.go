@@ -57,8 +57,8 @@ type OutboundResponse struct {
 	Error string `json:"error,omitempty"`
 }
 
-// ListenAndServe starts the HTTP server and blocks until ctx is cancelled.
-func (s *Server) ListenAndServe(ctx context.Context) error {
+// Handler constructs the gateway's HTTP routes.
+func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/chat", s.handleChat)
 	mux.HandleFunc("/health", s.handleHealth)
@@ -70,14 +70,12 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		mux.Handle("/dash/", dash.AuthMiddleware(s.cfg.AuthToken, dashHandler))
 		slog.Info("gateway: dashboard enabled", "path", "/dash/")
 	}
+	return mux
+}
 
+// ListenAndServe starts the HTTP server and blocks until ctx is cancelled.
+func (s *Server) ListenAndServe(ctx context.Context) error {
 	addr := fmt.Sprintf("%s:%d", s.cfg.Host, s.cfg.Port)
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
 	// Bind first (split from serving) so we can signal readiness only once the
 	// listener is actually accepting connections; a bind failure is returned to
 	// the caller (and never marks the process ready).
@@ -86,6 +84,12 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", addr, err)
 	}
+	return s.Serve(ctx, ln)
+}
+
+// Serve runs the gateway on an already bound listener.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	if s.onBound != nil {
 		s.onBound()
 	}
@@ -99,7 +103,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	slog.Info("gateway: starting server", "addr", addr)
+	slog.Info("gateway: starting server", "addr", ln.Addr().String())
 	if err := srv.Serve(ln); err != http.ErrServerClosed {
 		return fmt.Errorf("serve: %w", err)
 	}
