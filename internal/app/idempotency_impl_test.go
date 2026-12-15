@@ -29,11 +29,15 @@ func TestRunner_ExplicitExecutionIDFreshTurns(t *testing.T) {
 	tool := stateCheckingTool{name: "explicit_write", run: func(_ context.Context, session, _ string, args map[string]any) (string, error) {
 		visits++
 		id := args["execution_id"].(string)
-		if result, found := registry.Check(session, id); found {
+		result, found, err := registry.Check(session, id)
+		if err != nil {
+			return "", fmt.Errorf("check fake effect: %w", err)
+		}
+		if found {
 			return result, nil
 		}
 		effects++
-		result := fmt.Sprintf("effect-%d", effects)
+		result = fmt.Sprintf("effect-%d", effects)
 		if err := registry.Store(session, id, result); err != nil {
 			return "", fmt.Errorf("store fake effect: %w", err)
 		}
@@ -82,7 +86,7 @@ func TestToolRegistry_Idempotency(t *testing.T) {
 	result := "success"
 
 	// 1. Check miss
-	if _, ok := registry.Check(sessionKey, execID); ok {
+	if _, ok, err := registry.Check(sessionKey, execID); err != nil || ok {
 		t.Fatal("expected miss for new execution ID")
 	}
 
@@ -92,8 +96,8 @@ func TestToolRegistry_Idempotency(t *testing.T) {
 	}
 
 	// 3. Check hit
-	got, ok := registry.Check(sessionKey, execID)
-	if !ok {
+	got, ok, err := registry.Check(sessionKey, execID)
+	if err != nil || !ok {
 		t.Fatal("expected hit for stored execution ID")
 	}
 	if got != result {

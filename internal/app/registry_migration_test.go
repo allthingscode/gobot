@@ -24,7 +24,7 @@ func TestToolRegistryLegacyMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := app.NewToolRegistry(root)
-	if got, ok := r.Check("telegram:111", "id"); !ok || got != preservedRegistryRecord {
+	if got, ok, err := r.Check("telegram:111", "id"); err != nil || !ok || got != preservedRegistryRecord {
 		t.Fatalf("record = %q, %v", got, ok)
 	}
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
@@ -54,52 +54,32 @@ func checkOtherKeyLeavesLegacyRecords(t *testing.T, key string) {
 		t.Fatal(err)
 	}
 	r := app.NewToolRegistry(root)
-	if _, ok := r.Check(key, "id"); ok {
+	if _, ok, err := r.Check(key, "id"); err != nil || ok {
 		t.Fatal("other session read legacy records")
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := r.Check("telegram:111", "id"); !ok || got != preservedRegistryRecord {
+	if got, ok, err := r.Check("telegram:111", "id"); err != nil || !ok || got != preservedRegistryRecord {
 		t.Fatalf("owner record = %q, %v", got, ok)
 	}
 }
 
-func TestToolRegistryStoreExistingAndCorrupt(t *testing.T) {
+func TestToolRegistryStoreExisting(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name, contents string
-		preserved      bool
-	}{
-		{"existing", `{"executions":{"id":"preserved"}}`, true},
-		{"corrupt", `{`, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			checkRegistryStoreExistingAndCorrupt(t, tc.contents, tc.preserved)
-		})
-	}
-}
-
-func checkRegistryStoreExistingAndCorrupt(t *testing.T, contents string, preserved bool) {
-	t.Helper()
 	root := t.TempDir()
-	dir := filepath.Join(root, "telegram_3a111")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "tool_registry.json"), []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	r := app.NewToolRegistry(root)
+	if err := r.Store("telegram:111", "id", preservedRegistryRecord); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Store("telegram:111", "new", "result"); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := r.Check("telegram:111", "id"); ok != preserved || ok && got != preservedRegistryRecord {
-		t.Fatalf("old record = %q, %v", got, ok)
+	if got, ok, err := r.Check("telegram:111", "id"); err != nil || !ok || got != preservedRegistryRecord {
+		t.Fatalf("old record = %q, %v, %v", got, ok, err)
 	}
-	if got, ok := r.Check("telegram:111", "new"); !ok || got != "result" {
-		t.Fatalf("new record = %q, %v", got, ok)
+	if got, ok, err := r.Check("telegram:111", "new"); err != nil || !ok || got != "result" {
+		t.Fatalf("new record = %q, %v, %v", got, ok, err)
 	}
 }
 
@@ -121,7 +101,7 @@ func TestToolRegistryBothPathsExist(t *testing.T) { //nolint:paralleltest // cap
 	for range 2 {
 		r := app.NewToolRegistry(root)
 		for range 2 {
-			if got, ok := r.Check("telegram:111", "id"); !ok || got != "new" {
+			if got, ok, err := r.Check("telegram:111", "id"); err != nil || !ok || got != "new" {
 				t.Fatalf("record = %q, %v", got, ok)
 			}
 		}

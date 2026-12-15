@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/allthingscode/gobot/internal/agent"
+	"github.com/allthingscode/gobot/internal/bot"
 	"github.com/allthingscode/gobot/internal/config"
 	agentctx "github.com/allthingscode/gobot/internal/context"
 	"github.com/allthingscode/gobot/internal/memory"
@@ -47,7 +49,7 @@ type AgentRunner struct {
 	MaxTokens           int
 	MaxToolResultBytes  int
 	EnableReflection    bool // opt-in; off by default for cost control
-	MaxReflectionRounds int  // default 1 â†’ â‰¤2x token overhead
+	MaxReflectionRounds int  // default 1, at most 2x token overhead
 }
 
 // NewAgentRunner creates a new AgentRunner for the given provider and model.
@@ -177,7 +179,7 @@ func (r *AgentRunner) Run(ctx context.Context, sessionKey, userID string, messag
 
 		newMsgs, err := r.processToolCalls(ctx, invocationID, sessionKey, userID, resp.Message.ToolCalls, iter, &toolSeq)
 		if err != nil {
-			return "", nil, err
+			return handleRegistryCheckError(err, sessionKey, messages)
 		}
 		messages = append(messages, newMsgs...)
 	}
@@ -188,4 +190,16 @@ func (r *AgentRunner) Run(ctx context.Context, sessionKey, userID string, messag
 		"tool_sequence", strings.Join(toolSeq, " -> "),
 	)
 	return "", nil, fmt.Errorf("runner: tool dispatch loop exceeded %d iterations", r.MaxToolIterations)
+}
+
+func handleRegistryCheckError(err error, sessionKey string, messages []agentctx.StrategicMessage) (string, []agentctx.StrategicMessage, error) {
+	var registryErr *registryCheckError
+	if errors.As(err, &registryErr) && !bot.IsCronSession(sessionKey) {
+		text := registryErr.Error()
+		messages = append(messages[:len(messages)-1], agentctx.StrategicMessage{
+			Role: agentctx.RoleAssistant, Content: &agentctx.MessageContent{Str: &text},
+		})
+		return text, messages, nil
+	}
+	return "", nil, err
 }

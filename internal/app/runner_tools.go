@@ -132,6 +132,10 @@ func (r *AgentRunner) toolAuthorizationContext(ctx context.Context, call toolCal
 
 func (r *AgentRunner) handleToolExecutionError(call toolCallState, result string, execErr error) (string, error) {
 	if execErr != nil {
+		var registryErr *registryCheckError
+		if errors.As(execErr, &registryErr) {
+			return "", execErr
+		}
 		if errors.Is(execErr, context.Canceled) ||
 			errors.Is(execErr, context.DeadlineExceeded) ||
 			errors.Is(execErr, agent.ErrToolDenied) {

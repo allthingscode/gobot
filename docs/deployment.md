@@ -289,6 +289,10 @@ A zero timestamp initializes scheduling without dispatch on that poll. An absent
 
 Each job retains one next-run timestamp. Preserving an overdue timestamp allows one late execution after downtime, while computing the next occurrence from completion avoids replaying every missed recurring occurrence. Several different overdue jobs can still dispatch after restart; the policy does not guarantee that stale work is skipped or that deliveries succeed.
 
+### Recover a corrupt tool registry
+
+Shell and email actions with execution IDs use files under `<storage root>/sessions/<session>/tool_registry.json`. If a registry cannot be read, Gobot blocks the action and reports its file path. Inspect the file and preserve it by moving it aside, for example by renaming it to `tool_registry.json.damaged` in the same directory. The next call or start uses an empty registry for that session. Review the preserved records and any external effects before retrying: previously recorded actions can run again after the registry is moved. `gobot doctor` also reports corrupt registries as errors.
+
 ### Manual recovery: check for an automatic execution first
 
 Before requesting work manually, check the job's execution state, logs and output: an overdue persisted job may already have run after restart. Repeating its request can duplicate work. If the work is still needed, use one of the options below.

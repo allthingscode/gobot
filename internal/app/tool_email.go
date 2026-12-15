@@ -125,8 +125,12 @@ func (s *SendEmailTool) Execute(ctx context.Context, sessionKey, userID string, 
 		executionID = fmt.Sprintf("scheduled_email_auto_%s", time.Now().Format("2006-01-02"))
 	}
 
-	if result, hit := checkIdempotency(s.registry, sendEmailToolName, sessionKey, executionID); hit {
-		return result, nil
+	cached, hit, err := checkIdempotency(s.registry, sendEmailToolName, sessionKey, executionID)
+	if err != nil {
+		return "", err
+	}
+	if hit {
+		return cached, nil
 	}
 
 	svc, err := s.sendFactory(ctx, s.secretsRoot)
@@ -149,9 +153,7 @@ func (s *SendEmailTool) Execute(ctx context.Context, sessionKey, userID string, 
 	}
 
 	result := fmt.Sprintf("Email sent to %s: %s", s.userEmail, subject)
-	storeIdempotency(s.registry, sendEmailToolName, sessionKey, executionID, result)
-
-	return result, nil
+	return storeIdempotency(s.registry, sendEmailToolName, sessionKey, executionID, result), nil
 }
 
 // -- SearchGmailTool -----------------------------------------------------------

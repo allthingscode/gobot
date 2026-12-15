@@ -79,7 +79,7 @@ func printReport(results []Result) bool {
 		}
 		fmt.Printf("  [%s] %-22s", icon, c.Name)
 		if c.Detail != "" {
-			fmt.Printf(" — %s", c.Detail)
+			fmt.Printf(" - %s", c.Detail)
 		}
 		if !c.OK && c.Remediation != "" {
 			fmt.Printf(" [Remediation: %s]", c.Remediation)
@@ -127,6 +127,7 @@ func GetResultsWithConfigDiagnostics(cfg *config.Config, probes *Probes, configD
 
 	checks := []Result{
 		r(checkStorageRoot(cfg), true),
+		r(checkToolRegistries(cfg), true),
 		r(checkWorkspace(cfg), true),
 		r(checkSecurityStore(cfg), true),
 		r(checkSecretsRoundtrip(cfg), false),
