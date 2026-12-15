@@ -20,10 +20,7 @@ import (
 	"github.com/allthingscode/gobot/internal/config"
 )
 
-const (
-	gracefulOutcome       = "graceful"
-	gatewayShutdownBudget = 6 * time.Second
-)
+const gracefulOutcome = "graceful"
 
 type boundaryListener struct{}
 
@@ -258,9 +255,7 @@ func TestGatewayRequestFailureDoesNotStopOwner(t *testing.T) {
 		}}
 		client := &http.Client{Transport: transport}
 		var wg sync.WaitGroup
-		// Serve returns before its Shutdown goroutine; outlast that goroutine's bounded
-		// budget in the bubble's fake clock so no goroutine remains blocked at exit.
-		defer func() { cancel(); wg.Wait(); time.Sleep(gatewayShutdownBudget) }()
+		defer func() { cancel(); wg.Wait() }()
 		StartGateway(ctx, &config.Config{}, nil, nil, &boundaryHandler{}, nil, &wg, failures, nil)
 		<-entered
 		for _, expected := range []string{"upstream failed", "recovered"} {

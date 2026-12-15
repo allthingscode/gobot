@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/allthingscode/gobot/internal/httpserve"
 )
 
 //go:embed static/index.html
@@ -62,21 +64,10 @@ func (s *Server) Listen(ctx context.Context) (net.Listener, error) {
 
 // Serve owns listener and shuts it down when ctx is canceled.
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
-	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second}
-	done := make(chan struct{})
-	defer close(done)
-	//nolint:gosec // shutdown needs a fresh context after cancellation
-	go func() {
-		select {
-		case <-ctx.Done():
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = srv.Shutdown(shutdownCtx)
-		case <-done:
-		}
-	}()
+	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
 	slog.Info("dashboard: starting server", "addr", listener.Addr().String())
-	if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
+	if err := httpserve.Serve(ctx, srv, listener); err != nil {
 		return fmt.Errorf("serve dashboard: %w", err)
 	}
 	return nil

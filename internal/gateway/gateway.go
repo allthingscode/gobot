@@ -13,6 +13,7 @@ import (
 	"github.com/allthingscode/gobot/internal/bot"
 	"github.com/allthingscode/gobot/internal/config"
 	"github.com/allthingscode/gobot/internal/gateway/dash"
+	"github.com/allthingscode/gobot/internal/httpserve"
 )
 
 // Server is an HTTP gateway that dispatches requests to a bot.Handler.
@@ -89,23 +90,15 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 // Serve runs the gateway on an already bound listener.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
-	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
 	if s.onBound != nil {
 		s.onBound()
 	}
 
-	go func() {
-		<-ctx.Done()
-		// Use WithoutCancel to detach from the cancelled parent context
-		// while preserving context values, then add a shutdown timeout.
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
-	}()
-
 	slog.Info("gateway: starting server", "addr", ln.Addr().String())
-	if err := srv.Serve(ln); err != http.ErrServerClosed {
-		return fmt.Errorf("serve: %w", err)
+	if err := httpserve.Serve(ctx, srv, ln); err != nil {
+		return fmt.Errorf("gateway: %w", err)
 	}
 	return nil
 }
