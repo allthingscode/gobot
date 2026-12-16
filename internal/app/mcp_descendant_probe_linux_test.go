@@ -33,7 +33,7 @@ func probeExitWaiter(pid int) (wait func() error, closeHandle func(), err error)
 			if time.Now().After(deadline) {
 				return fmt.Errorf("process still exists after wait")
 			}
-			time.Sleep(25 * time.Millisecond)
+			time.Sleep(25 * time.Millisecond) //timing:ok poll interval inside a 10s bounded wait for process exit; signal 0 has no blocking wait
 		}
 	}, func() {}, nil
 }
