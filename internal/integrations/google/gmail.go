@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -107,8 +108,11 @@ func NewService(ctx context.Context, secretsRoot string) (*Service, error) {
 			}
 			return nil, fmt.Errorf("token refresh failed: %w", err)
 		}
-		if updated, err := json.Marshal(tok); err == nil { //nolint:gosec // G117: RefreshToken must be marshaled to persist the token
-			_ = state.WriteFileAtomic(tokenPath, updated, 0o600)
+		updated, err := json.Marshal(tok) //nolint:gosec // G117: refresh token must be persisted for future refreshes
+		if err != nil {
+			slog.Warn("marshal refreshed Gmail token", "err", err)
+		} else if err := state.WriteFileAtomic(tokenPath, updated, 0o600); err != nil {
+			slog.Warn("save refreshed Gmail token", "path", tokenPath, "err", err)
 		}
 	}
 
