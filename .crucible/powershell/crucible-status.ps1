@@ -35,6 +35,7 @@ if (-not (Test-Path -LiteralPath $helpersPath)) {
 }
 . $helpersPath
 . (Join-Path $PSScriptRoot "lib/time.ps1")
+. (Join-Path $PSScriptRoot "lib/event-log.ps1")
 . (Join-Path $PSScriptRoot "lib/backlog-io.ps1")
 
 if ($Drift) {
@@ -252,22 +253,12 @@ foreach ($taskId in $taskIds) {
     if (-not $isFinished) {
         $logPath = "$LOG_DIR/$taskId/pipeline.log.jsonl"
         if (Test-Path $logPath) {
-            $logLines = Get-Content $logPath -ErrorAction SilentlyContinue
-            if ($logLines) {
-                $logs = @()
-                foreach ($line in $logLines) {
-                    $cleaned = $line -replace "^$([char]0xFEFF)", ""
-                    $parsed = $cleaned | ConvertFrom-Json -ErrorAction SilentlyContinue
-                    if ($parsed) { $logs += $parsed }
-                }
-                if ($logs) {
-                    $lastStart = $logs | Where-Object { $_.event -eq "session_start" } | Select-Object -Last 1
-                    if ($lastStart) {
-                        $startTime = (ConvertFrom-IsoTimestamp -Value $lastStart.timestamp).UtcDateTime
-                        $elapsed = [DateTime]::UtcNow - $startTime.ToUniversalTime()
-                        $duration = "$([Math]::Floor($elapsed.TotalHours))h $($elapsed.Minutes)m"
-                    }
-                }
+            $logs = @(Read-PipelineLog -LogPath $logPath)
+            $lastStart = $logs | Where-Object { $_.event -eq "session_start" } | Select-Object -Last 1
+            if ($lastStart) {
+                $startTime = (ConvertFrom-IsoTimestamp -Value $lastStart.timestamp).UtcDateTime
+                $elapsed = [DateTime]::UtcNow - $startTime.ToUniversalTime()
+                $duration = "$([Math]::Floor($elapsed.TotalHours))h $($elapsed.Minutes)m"
             }
         }
     }
@@ -342,9 +333,7 @@ if ($cbEventsAll.Count -eq 0) {
         $taskLog = Join-Path $LOG_DIR ($taskId + "/pipeline.log.jsonl")
         if (-not (Test-Path $taskLog)) { continue }
         $taskEvents = @(
-            Get-Content -Path $taskLog -ErrorAction SilentlyContinue |
-                ForEach-Object { $_ -replace "^$([char]0xFEFF)", "" } |
-                ConvertFrom-Json -ErrorAction SilentlyContinue |
+            Read-PipelineLog -LogPath $taskLog |
                 Where-Object { $_.event -eq "circuit_breaker" -and $_.timestamp }
         )
         if ($taskEvents.Count -gt 0) {

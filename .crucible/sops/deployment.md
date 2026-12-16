@@ -90,7 +90,8 @@ The Human Gate's `Write-DeploymentEval` in `powershell/lib/crucible-gates-human.
 captures the eval record after a successful deployment decision and action, before archiving
 the pipeline log. It uses the decision just persisted for this gate. The record feeds
 `{{crucible_root}}/powershell/analyze-evals.ps1`. Acceptance-criteria verification is left
-unknown when no explicit assessment is captured.
+unknown when no explicit assessment is captured. For pipeline log inspection, use
+`Read-PipelineLog` from `powershell/lib/event-log.ps1`.
 
 ### Step 6 - Do Not Finalize the Task
 Do NOT run `archive-task.ps1`, and do NOT set the `BACKLOG.md` status to `Production` or `Resolved`. Leave the task in an active status and let the Human Gate finalize it.

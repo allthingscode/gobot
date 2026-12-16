@@ -76,44 +76,12 @@ function Get-UsageLimitInfo {
     return [PSCustomObject]@{ ResetTime = $resetTime; RetryNotBefore = $retryNotBefore }
 }
 
-# The task's pipeline log entries, each with every field the classifier reads present: a field
-# the entry omits reads as empty, a phase falls back to the older "specialist" key, and an
-# unreadable timestamp reads as $null. Lines that are not JSON objects, and entries for another
-# task or with no task_id, are skipped. Item 209 was a strict-mode read of an absent field.
+# The classifier selects its task from the shared, normalized pipeline log.
+if (-not (Test-Path -LiteralPath Function:Read-PipelineLog)) { . (Join-Path $PSScriptRoot "event-log.ps1") }
 function Read-CodexLaunchLogEvents {
     param([string]$LogPath, [string]$TaskIdValue)
-    $events = New-Object System.Collections.Generic.List[object]
-    if ([string]::IsNullOrWhiteSpace($LogPath) -or -not (Test-Path -LiteralPath $LogPath)) { return ,$events.ToArray() }
-    $styles = [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal
-    # An unreadable log throws, whatever the caller's preference: read as empty, it would pass.
-    foreach ($line in @(Get-Content -LiteralPath $LogPath -Encoding UTF8 -ErrorAction Stop)) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        try { $entry = $line | ConvertFrom-Json } catch { continue }
-        if ($entry -isnot [System.Management.Automation.PSCustomObject]) { continue }
-        $fields = @{}
-        foreach ($name in @("event", "task_id", "phase", "specialist", "outcome", "notes")) {
-            $property = $entry.PSObject.Properties[$name]
-            $fields[$name] = if ($null -ne $property -and $null -ne $property.Value) { [string]$property.Value } else { "" }
-        }
-        if ($fields["task_id"] -ne $TaskIdValue) { continue }
-        # pwsh 7 converts ISO strings to DateTime on parse; Windows PowerShell 5.1 does not.
-        $timestampUtc = $null
-        $stampProperty = $entry.PSObject.Properties["timestamp"]
-        if ($null -ne $stampProperty -and $stampProperty.Value -is [datetime]) {
-            $timestampUtc = $stampProperty.Value.ToUniversalTime()
-        } elseif ($null -ne $stampProperty -and $null -ne $stampProperty.Value) {
-            $ts = [datetime]::MinValue
-            if ([datetime]::TryParse([string]$stampProperty.Value, [System.Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$ts)) { $timestampUtc = $ts }
-        }
-        $events.Add([PSCustomObject]@{
-            Event        = $fields["event"]
-            Phase        = if ($fields["phase"] -ne "") { $fields["phase"] } else { $fields["specialist"] }
-            Outcome      = $fields["outcome"]
-            Notes        = $fields["notes"]
-            TimestampUtc = $timestampUtc
-        })
-    }
-    return ,$events.ToArray()
+    $events = @(Read-PipelineLog -LogPath $LogPath | Where-Object { $_.task_id -eq $TaskIdValue })
+    return ,$events
 }
 
 function Test-CodexLaunchPipelineComplete {

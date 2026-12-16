@@ -1185,9 +1185,9 @@ if ($IsWindows -and -not $Changed -and -not $List -and $numberOfShards -eq 0 -an
     (Test-Path -LiteralPath (Join-Path $runnerRoot 'scripts/test-linux.ps1') -PathType Leaf)) {
     try {
         $privateDir = Join-Path $runnerRoot '.private'
-        [System.IO.Directory]::CreateDirectory($privateDir) | Out-Null
+        New-Item -ItemType Directory -Path $privateDir -Force | Out-Null
         $seconds = $suiteClock.Elapsed.TotalSeconds.ToString('R', [System.Globalization.CultureInfo]::InvariantCulture)
-        [System.IO.File]::WriteAllText((Join-Path $privateDir 'windows-suite-seconds.txt'), $seconds, [System.Text.UTF8Encoding]::new($false))
+        Set-Content -LiteralPath (Join-Path $privateDir 'windows-suite-seconds.txt') -Value $seconds -NoNewline -Encoding utf8NoBOM
     } catch {
         Write-Host "[WARN] Could not record Windows suite duration: $($_.Exception.Message)" -ForegroundColor Yellow
     }

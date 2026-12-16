@@ -379,18 +379,13 @@ function Read-CrucibleHandoffContext {
     $logDerivedCount = 0
     $logParseFailureCount = 0
     if (Test-Path $LOG_FILE) {
-        Get-Content $LOG_FILE -Encoding UTF8 | ForEach-Object {
-            if (-not [string]::IsNullOrWhiteSpace($_)) {
-                try {
-                    $cleanedLine = $_ -replace "^$([char]0xFEFF)", ""
-                    $entry = $cleanedLine | ConvertFrom-Json
-                    if ($entry.task_id -eq $handoff.task_id -and $entry.event -eq "session_end" -and $entry.cycle_id -ne "test-cycle") { $logDerivedCount++ }
-                } catch {
-                    $logParseFailureCount++
-                }
-            }
+        Read-PipelineLog -LogPath $LOG_FILE -IncludeInvalid | ForEach-Object {
+            $entry = $_
+            if ($entry.PipelineLogInvalid) { $logParseFailureCount++ }
+            elseif ($entry.task_id -eq $handoff.task_id -and $entry.event -eq "session_end" -and $entry.cycle_id -ne "test-cycle") { $logDerivedCount++ }
         }
     }
+
     if ($logDerivedCount -gt [int]$handoff.cumulative_handoff_count) {
         Write-Host "[WARN] Agent-reported cumulative_handoff_count ($($handoff.cumulative_handoff_count)) < log-derived count ($logDerivedCount). Overriding to prevent budget bypass." -ForegroundColor Yellow
         $handoff.cumulative_handoff_count = $logDerivedCount

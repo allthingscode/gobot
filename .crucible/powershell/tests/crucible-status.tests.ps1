@@ -140,6 +140,21 @@ try {
         }
     }
 
+    $results += Run-Test -Name "Mixed pipeline lines are read for status" -Body {
+        $taskDir = Join-Path $projectRoot ".crucible/session/F-001"
+        New-Item -ItemType Directory -Path $taskDir -Force | Out-Null
+        $path = Join-Path $taskDir "pipeline.log.jsonl"
+        $stamp = [datetime]::UtcNow.ToString("o")
+        $lines = @((([string][char]0xFEFF) + '{"event":"circuit_breaker","specialist":"implementation","timestamp":"' + $stamp + '"}'), '42', '[1,2]', '{broken', ('{"event":"circuit_breaker","task_id":"F-001","specialist":"implementation","timestamp":"' + $stamp + '"}'))
+        [IO.File]::WriteAllText($path, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+        Push-Location $projectRoot
+        try {
+            $res = Invoke-ExternalCommand { & (Get-PwshCommand) -NoProfile -File $STATUS_SCRIPT -ExportJSON }
+            $report = ($res.Output -join "`n") | ConvertFrom-Json
+            Assert-Result -Name "both object entries counted" -Condition ($res.ExitCode -eq 0 -and $report.stats.circuit_breakers_total -eq 2) -FailureMessage ($res.Output -join "`n")
+        } finally { Pop-Location; Remove-Item -LiteralPath $path }
+    }
+
     $results += Run-Test -Name "Summary emits pipeline health" -Body {
         Push-Location $projectRoot
         try {

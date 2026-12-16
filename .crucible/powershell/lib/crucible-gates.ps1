@@ -963,16 +963,11 @@ function Invoke-CrucibleRuntimeValidation {
             $hasPriorRetry = $false
             $retryHistoryParseFailureCount = 0
             if (Test-Path $LOG_FILE) {
-                $lines = @(Get-Content $LOG_FILE -Tail 200 -Encoding UTF8)
-                for ($i = $lines.Length - 1; $i -ge 0; $i--) {
-                    # A blank line is formatting, not a miss. ConvertFrom-Json rejects an empty
-                    # string and $ErrorActionPreference = "Stop" turns that into a throw, so
-                    # without this skip a log ending in a stray newline reaches the fail-closed
-                    # branch below and blocks a task that did nothing wrong.
-                    if ([string]::IsNullOrWhiteSpace($lines[$i])) { continue }
+                $entries = @(Read-PipelineLog -LogPath $LOG_FILE -Tail 200 -IncludeInvalid)
+                for ($i = $entries.Length - 1; $i -ge 0; $i--) {
                     try {
-                        $cleanedLine = $lines[$i] -replace "^$([char]0xFEFF)", ""
-                        $entry = $cleanedLine | ConvertFrom-Json
+                        $entry = $entries[$i]
+                        if ($entry.PipelineLogInvalid) { throw "Invalid pipeline log line" }
                         $logPhase = Get-EntryPhase $entry
                         if ($entry.task_id -eq $handoff.task_id -and $logPhase -eq "crucible") {
                             continue

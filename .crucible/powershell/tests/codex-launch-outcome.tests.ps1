@@ -78,8 +78,10 @@ try {
            Evidence = (New-Evidence @{ Phase = "implementation"; LogEvents = (Read-LogFixture "nooutcome" @($startImpl, ('{"event":"session_end","task_id":"T-246","phase":"implementation","timestamp":"' + $now + '"}'))) }) },
         @{ Name = "entries with no task_id or an older specialist key"; Status = "ADVANCE_INCOMPLETE"; Exit = 3; Field = "next phase never started: deployment"
            Evidence = (New-Evidence @{ LogEvents = (Read-LogFixture "oldfields" @(
-               ('{"event":"heartbeat","timestamp":"' + $now + '"}'),
-               ('{"event":"session_end","task_id":"T-246","specialist":"verification","timestamp":"' + $now + '","outcome":"success","notes":"Handoff to deployment"}'))) }) },
+               (([string][char]0xFEFF) + '{"event":"session_end","task_id":"T-246","specialist":"verification","timestamp":"' + $now + '","outcome":"success","notes":"Handoff to deployment"}'),
+               ('{"event":"session_start","phase":"deployment","timestamp":"' + $now + '"}'),
+               '42', '[1,2]', '{broken',
+               '{"event":"heartbeat","task_id":"T-OTHER"}')) }) },
         @{ Name = "log lines that are not JSON objects"; Status = "SUCCESS"; Exit = 0; Field = "exit code: 0"
            Evidence = (New-Evidence @{ Phase = "implementation"; LogEvents = (Read-LogFixture "nonobjects" @('5', '"text"', '[1,2]', '{broken', 'null')) }) },
         @{ Name = "evidence missing a key"; Status = "LAUNCH_FAILED"; Exit = 1; Field = "reason: launcher could not classify the run: evidence is missing 'LogEvents'"

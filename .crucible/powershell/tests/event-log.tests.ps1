@@ -61,6 +61,21 @@ $results += Run-Test -Name "Get-PhaseDurationMetrics keeps the duration anomaly 
 $tempRoot = New-TestFixtureRoot -NameHint "event-log-test"
 
 try {
+    $results += Run-Test -Name "pipeline reader normalizes mixed JSON lines under strict mode" -Body {
+        $path = Join-Path $tempRoot "mixed-pipeline.log.jsonl"
+        $content = ([string][char]0xFEFF) + '{"event":"session_start","specialist":"implementation"}' + "`n" + '{"event":"session_end","task_id":"T-268","phase":"verification"}' + "`n" + '[]' + "`n" + '42' + "`n" + '{broken' + "`n"
+        [IO.File]::WriteAllText($path, $content, (New-Object System.Text.UTF8Encoding($false)))
+        Set-StrictMode -Version Latest
+        try {
+            $entries = @(Read-PipelineLog -LogPath $path)
+            Assert-Result -Name "objects only" -Condition ($entries.Count -eq 2) -FailureMessage "expected two JSON objects"
+            Assert-Result -Name "legacy phase and missing task" -Condition ($entries[0].phase -eq "implementation" -and $entries[0].task_id -eq "") -FailureMessage "legacy phase or task normalization failed"
+            Assert-Result -Name "missing fields" -Condition ($entries[0].outcome -eq "" -and $null -eq $entries[0].TimestampUtc) -FailureMessage "missing fields were not normalized"
+            $withInvalid = @(Read-PipelineLog -LogPath $path -IncludeInvalid)
+            Assert-Result -Name "invalid lines remain visible to gate scans" -Condition ($withInvalid.Count -eq 5 -and @($withInvalid | Where-Object { $_.PipelineLogInvalid }).Count -eq 3) -FailureMessage "gate scans must count invalid nonblank lines"
+        } finally { Set-StrictMode -Off }
+    }
+
     $results += Run-Test -Name "Invoke-FileLock does not admit a waiter while a slow holder is still in its critical section" -Body {
         $lockPath = Join-Path $tempRoot "slow-holder/shared.lock"
         $eventsPath = Join-Path $tempRoot "slow-holder/events.txt"

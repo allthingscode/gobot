@@ -93,7 +93,9 @@ function Write-AnalyzeFixture {
 
     Write-GateDecision -ProjectRoot $ProjectRoot -TaskId "T-001"
     Write-PipelineLog -ProjectRoot $ProjectRoot -TaskId "T-001" -Lines @(
-        '{"event":"session_end","task_id":"T-001","specialist":"architect","duration_seconds":120}',
+        (([string][char]0xFEFF) + '{"event":"session_end","task_id":"T-001","specialist":"architect","duration_seconds":120}'),
+        '{"event":"heartbeat","specialist":"architect"}',
+        '42', '[1,2]', '{broken',
         '{"event":"session_end","task_id":"T-001","specialist":"reviewer","duration_seconds":60,"outcome":"redirect"}',
         '{"event":"session_end","task_id":"T-001","specialist":"architect","duration_seconds":90}'
     )

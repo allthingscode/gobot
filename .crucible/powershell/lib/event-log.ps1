@@ -1,5 +1,46 @@
 if (-not (Test-Path -LiteralPath Function:Resolve-FilesystemPath)) { . (Join-Path $PSScriptRoot "config-helpers.ps1") }
 
+# Read every pipeline log object through one normalizer, including archived logs.
+# Missing fields are safe under strict mode; malformed and non-object lines are ignored.
+# Gate scans request invalid markers to retain their fail-closed history counts.
+function Read-PipelineLog {
+    param([string]$LogPath, [int]$Tail = 0, [switch]$IncludeInvalid)
+    if ([string]::IsNullOrWhiteSpace($LogPath) -or -not (Test-Path -LiteralPath $LogPath)) { return }
+    $options = @{ LiteralPath = $LogPath; Encoding = "UTF8"; ErrorAction = "Stop" }
+    if ($Tail -gt 0) { $options.Tail = $Tail }
+    $styles = [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal
+    foreach ($line in @(Get-Content @options)) {
+        $cleanedLine = $line -replace "^$([char]0xFEFF)", ""
+        if ([string]::IsNullOrWhiteSpace($cleanedLine)) { continue }
+        $entry = $null
+        if ($cleanedLine -match '^\s*\{') {
+            try { $entry = $cleanedLine | ConvertFrom-Json -ErrorAction Stop } catch { }
+        }
+        if ($entry -isnot [System.Management.Automation.PSCustomObject]) {
+            if ($IncludeInvalid) { [PSCustomObject]@{ PipelineLogInvalid = $true } }
+            continue
+        }
+        $entry | Add-Member -NotePropertyName PipelineLogInvalid -NotePropertyValue $false -Force
+        foreach ($name in @("event", "task_id", "phase", "specialist", "outcome", "notes", "kind")) {
+            $property = $entry.PSObject.Properties[$name]
+            $value = if ($null -ne $property -and $null -ne $property.Value) { [string]$property.Value } else { "" }
+            if ($null -eq $property) { $entry | Add-Member -NotePropertyName $name -NotePropertyValue $value } else { $property.Value = $value }
+        }
+        if ($entry.phase -eq "") { $entry.phase = $entry.specialist }
+        foreach ($name in @("timestamp", "metrics", "duration_seconds", "handoff_count", "cycle_id")) {
+            if ($null -eq $entry.PSObject.Properties[$name]) { $entry | Add-Member -NotePropertyName $name -NotePropertyValue $null }
+        }
+        $timestampUtc = $null
+        if ($entry.timestamp -is [datetime]) { $timestampUtc = $entry.timestamp.ToUniversalTime() }
+        elseif ($null -ne $entry.timestamp) {
+            $ts = [datetime]::MinValue
+            if ([datetime]::TryParse([string]$entry.timestamp, [System.Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$ts)) { $timestampUtc = $ts }
+        }
+        $entry | Add-Member -NotePropertyName TimestampUtc -NotePropertyValue $timestampUtc -Force
+        $entry
+    }
+}
+
 function Write-EventLog {
     param(
         [Parameter(Mandatory=$true)][string]$Event,
@@ -103,17 +144,11 @@ function Get-LastEntry {
     $wantedPhase = ConvertTo-CanonicalPhase $Phase
     
     # Use a wider tail window so matching start events are still found in noisy task logs.
-    $lines = @(Get-Content $LogFile -Tail 200 -Encoding UTF8)
-    for ($i = $lines.Length - 1; $i -ge 0; $i--) {
-        try {
-            $cleanedLine = $lines[$i] -replace "^$([char]0xFEFF)", ""
-            $entry = $cleanedLine | ConvertFrom-Json
-            
-            $logPhase = Get-EntryPhase $entry
-            if ($entry.task_id -eq $TaskId -and $logPhase -eq $wantedPhase -and ($null -eq $Event -or $entry.event -eq $Event)) {
-                return $entry
-            }
-        } catch { continue }
+    $entries = @(Read-PipelineLog -LogPath $LogFile -Tail 200)
+    for ($i = $entries.Length - 1; $i -ge 0; $i--) {
+        $entry = $entries[$i]
+        $logPhase = Get-EntryPhase $entry
+        if ($entry.task_id -eq $TaskId -and $logPhase -eq $wantedPhase -and ($null -eq $Event -or $entry.event -eq $Event)) { return $entry }
     }
     return $null
 }
