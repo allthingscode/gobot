@@ -30,13 +30,39 @@ if [ -n "$PRIVATE_FILES" ]; then
 fi
 
 TEMP_LOG=$(mktemp)
+ENCODING_BLOB=$(mktemp)
 
 cleanup() {
-    rm -f "$TEMP_LOG"
+    rm -f "$TEMP_LOG" "$ENCODING_BLOB"
 }
 trap cleanup EXIT
 
 echo "--- Pre-commit verification started"
+
+# Inspect staged blobs, excluding binary files and intentional fixtures.
+git diff --cached --name-only --diff-filter=ACM --no-renames | while IFS= read -r file; do
+    case "$file" in vendor/*|testdata/*|*/testdata/*) continue ;; esac
+    git show ":$file" > "$ENCODING_BLOB" || exit 1
+    LC_ALL=C grep -Iq . "$ENCODING_BLOB" || continue
+    bom=$(printf '\357\273\277')
+    lead1=$(printf '\303\242\342\202\254')
+    lead2=$(printf '\303\203')
+    lead3=$(printf '\303\202')
+    # config*.json requires a BOM by design (CONTRIBUTING.md, Configuration).
+    case "${file##*/}" in
+        config*.json) ;;
+        *)
+            if [ "$(LC_ALL=C head -c 3 "$ENCODING_BLOB")" = "$bom" ]; then
+                echo "ERROR: UTF-8 BOM in staged file: $file"
+                exit 1
+            fi
+            ;;
+    esac
+    if LC_ALL=C grep -q -e "$lead1" -e "$lead2" -e "$lead3" "$ENCODING_BLOB"; then
+        echo "ERROR: double-encoded UTF-8 (mojibake) in staged file: $file"
+        exit 1
+    fi
+done
 
 # 1. Block hardcoded absolute drive paths (e.g. system drives)
 # We exclude vendor/ and only check added lines (+) in staged files.
@@ -83,7 +109,7 @@ if command -v golangci-lint > /dev/null 2>&1; then
         exit 1
     fi
     if ! golangci-lint config verify > "$TEMP_LOG" 2>&1; then
-        echo "ERROR: golangci-lint config verify failed (schema mismatch — fix .golangci.yml before committing)"
+        echo "ERROR: golangci-lint config verify failed (schema mismatch - fix .golangci.yml before committing)"
         cat "$TEMP_LOG"
         exit 1
     fi
@@ -94,9 +120,9 @@ if command -v golangci-lint > /dev/null 2>&1; then
     fi
     # On Windows the default GOOS skips files tagged //go:build !windows.
     # Run a second pass targeting Linux so platform-specific code is also linted.
-    if [ "$(go env GOOS)" = "windows" ] && git diff --cached --name-only | grep -qE '(_unix|_linux|_darwin)\.go$'; then
+    if [ "$(go env GOOS)" = "windows" ] && git diff --cached --name-only --diff-filter=ACM | grep -qE '\.go$'; then
         if ! GOOS=linux golangci-lint run --modules-download-mode=readonly > "$TEMP_LOG" 2>&1; then
-            echo "ERROR: golangci-lint (GOOS=linux) failed on unix-tagged files"
+            echo "ERROR: golangci-lint (GOOS=linux) failed"
             cat "$TEMP_LOG"
             exit 1
         fi
