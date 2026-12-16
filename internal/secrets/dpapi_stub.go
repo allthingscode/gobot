@@ -96,7 +96,7 @@ func loadOrCreateKey() ([]byte, error) {
 }
 
 func readKey(path string) ([]byte, error) {
-	data, err := os.ReadFile(path) //nolint:gosec // G304: path is the configured key file.
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, err //nolint:wrapcheck // Callers test for os.ErrNotExist.
 	}

@@ -132,8 +132,6 @@ func keyRaceRound(t *testing.T, dir string, round int) {
 
 // TestLoadOrCreateKeyConcurrentFirstUse checks that racing first-time callers,
 // in-process and cross-process, all end up with the one key that is on disk.
-//
-//nolint:paralleltest // The hermetic fixture and key path change process environment.
 func TestLoadOrCreateKeyConcurrentFirstUse(t *testing.T) {
 	root := testutil.IsolateEnvironment(t)
 	dir := filepath.Join(root, "keyrace")
