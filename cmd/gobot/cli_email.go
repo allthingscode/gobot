@@ -28,7 +28,7 @@ func cmdEmail() *cobra.Command {
 				return fmt.Errorf("runtime.user_email not set in config")
 			}
 
-			// Gmail service uses secretsRoot/gmail/token.json
+			// Gmail service uses the shared Google token owner.
 			gmailSecrets := secretsRoot
 			svc, err := google.NewService(context.Background(), gmailSecrets)
 			if err != nil {

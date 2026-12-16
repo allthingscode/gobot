@@ -180,7 +180,9 @@ func TestTokenOwnerRefreshSaveFailure(t *testing.T) { //nolint:paralleltest // C
 		if err := os.Mkdir(path, 0o700); err != nil {
 			t.Error(err)
 		}
-		_, _ = w.Write([]byte(`{"access_token":"fresh","expires_in":3600}`))
+		if _, err := w.Write([]byte(`{"access_token":"fresh","expires_in":3600}`)); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}))
 	defer server.Close()
 	tok := Token{Token: "old", RefreshToken: "refresh", TokenURI: server.URL, Expiry: time.Now().Add(-time.Hour)}

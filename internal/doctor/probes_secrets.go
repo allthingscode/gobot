@@ -11,6 +11,7 @@ import (
 
 	"github.com/allthingscode/gobot/internal/config"
 	agentctx "github.com/allthingscode/gobot/internal/context"
+	"github.com/allthingscode/gobot/internal/integrations/google"
 	"github.com/allthingscode/gobot/internal/secrets"
 )
 
@@ -20,14 +21,27 @@ type tokenExpiry struct {
 	RefreshToken string    `json:"refresh_token"`
 }
 
-// checkGoogleToken reads secrets/google_token.json and reports the token expiry.
-func checkGoogleToken(secretsRoot string) Result {
-	return checkTokenFile("google token", filepath.Join(secretsRoot, "google_token.json"))
-}
+const unreadableGoogleToken = "stored Google token unreadable on this machine; run gobot reauth"
 
-// checkGmailToken reads secrets/gmail/token.json and reports the token expiry.
-func checkGmailToken(secretsRoot string) Result {
-	return checkTokenFile("gmail token", filepath.Join(secretsRoot, "gmail", "token.json"))
+// checkGoogleToken inspects the encrypted owner without refreshing it.
+func checkGoogleToken(secretsRoot string) Result {
+	tok, err := google.InspectToken(secretsRoot)
+	if err != nil {
+		return Result{Name: "google token", Critical: true, Detail: unreadableGoogleToken, Remediation: unreadableGoogleToken}
+	}
+	if tok == nil {
+		return Result{Name: "google token", Detail: "not found", Remediation: "Run 'gobot reauth' to generate a new token."}
+	}
+	hasRefresh := tok.RefreshToken != ""
+	if tok.Expiry.IsZero() {
+		return Result{Name: "google token", OK: true, Detail: "present (no expiry field)"}
+	}
+	ok := !time.Now().After(tok.Expiry) || hasRefresh
+	result := Result{Name: "google token", OK: ok, Detail: buildExpiredTokenDetail(tok.Expiry, hasRefresh)}
+	if !ok {
+		result.Remediation = "Run 'gobot reauth' to refresh your expired session."
+	}
+	return result
 }
 
 // checkGoogleOAuthSecrets verifies that OAuth client secrets exist before reauth.

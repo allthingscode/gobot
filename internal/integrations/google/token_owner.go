@@ -14,6 +14,7 @@ import (
 
 const ownerKey = "google_oauth_token"
 const migrationKey = "google_oauth_token_migrated"
+const unreadableTokenMessage = "stored Google token unreadable on this machine; run gobot reauth"
 
 // Token contains Google OAuth credentials in the existing on-disk format.
 type Token = storedToken
@@ -38,6 +39,31 @@ func SaveToken(ctx context.Context, secretsRoot string, tok *Token) error {
 		return fmt.Errorf("save Google token migration marker: %w", err)
 	}
 	return nil
+}
+
+// InspectToken reads the owner without migration or refresh. A nil token and nil
+// error means that no owner exists. Errors never include credential contents.
+func InspectToken(secretsRoot string) (*Token, error) {
+	store := tokenStore(secretsRoot)
+	keys, err := store.List()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", unreadableTokenMessage, ErrNeedsReauth)
+	}
+	for _, key := range keys {
+		if key != ownerKey {
+			continue
+		}
+		raw, getErr := store.Get(ownerKey)
+		if getErr == nil {
+			var tok *Token
+			tok, getErr = parseOwnerToken([]byte(raw))
+			if getErr == nil {
+				return tok, nil
+			}
+		}
+		return nil, fmt.Errorf("%s: %w", unreadableTokenMessage, ErrNeedsReauth)
+	}
+	return nil, nil
 }
 
 // LoadToken migrates and refreshes credentials through the canonical store.
@@ -101,7 +127,7 @@ func loadOwnedToken(ctx context.Context, root string) (*Token, error) {
 			chosen, getErr = parseOwnerToken([]byte(raw))
 		}
 		if getErr != nil {
-			return nil, fmt.Errorf("stored Google token unreadable on this machine; run gobot reauth: %w", ErrNeedsReauth)
+			return nil, fmt.Errorf("%s: %w", unreadableTokenMessage, ErrNeedsReauth)
 		}
 	}
 	marker, err := store.Get(migrationKey)

@@ -473,7 +473,9 @@ func TestNewService_NoTokenFile(t *testing.T) {
 func TestNewService_InvalidJSON(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "token.json"), []byte(`{not json`), 0o600)
+	if err := os.WriteFile(filepath.Join(dir, "token.json"), []byte(`{not json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_, err := NewService(context.Background(), dir)
 	if err == nil || !errors.Is(err, ErrNeedsReauth) {
 		t.Errorf("expected invalid token.json error, got %v", err)
@@ -538,7 +540,9 @@ func TestResolveClientCredentials_MissingFile(t *testing.T) {
 func TestLoadTokenFromFile_InvalidJSON(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	_ = os.WriteFile(GoogleTokenPath(dir), []byte(`{not json`), 0o600)
+	if err := os.WriteFile(GoogleTokenPath(dir), []byte(`{not json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_, err := LoadToken(context.Background(), dir)
 	if err == nil || !errors.Is(err, ErrNeedsReauth) {
 		t.Errorf("expected invalid json error, got %v", err)

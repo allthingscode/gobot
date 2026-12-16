@@ -19,7 +19,9 @@ const reproFresh = "refreshed-access"
 func reproEndpoint(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"access_token":"refreshed-access","refresh_token":"rotated-refresh","expires_in":3600}`))
+		if _, err := w.Write([]byte(`{"access_token":"refreshed-access","refresh_token":"rotated-refresh","expires_in":3600}`)); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	}))
 	t.Cleanup(server.Close)
 	return server
@@ -66,7 +68,9 @@ func TestReproRefreshPersistenceFailure(t *testing.T) { //nolint:paralleltest //
 		if err := os.WriteFile(filepath.Join(filepath.Dir(root), "workspace", "dpapi_secrets.json"), []byte("invalid"), 0o600); err != nil {
 			t.Error(err)
 		}
-		_, _ = w.Write([]byte(`{"access_token":"refreshed-access","expires_in":3600}`))
+		if _, err := w.Write([]byte(`{"access_token":"refreshed-access","expires_in":3600}`)); err != nil {
+			t.Errorf("write response: %v", err)
+		}
 	})
 	got, err := loadTokenWithClient(context.Background(), root, server.Client())
 	if err != nil || got.Token != reproFresh {
