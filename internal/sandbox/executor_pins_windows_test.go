@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/allthingscode/gobot/internal/testutil"
 	"os"
 	"reflect"
 	"strings"
@@ -68,8 +69,9 @@ func (p *pinCalls) syscalls() winSyscalls {
 	}
 }
 
+//nolint:paralleltest // marks the inherited subprocess environment
 func TestRunSyscallFailures(t *testing.T) {
-	t.Parallel()
+	t.Setenv(testutil.HelperProcessEnv, "1")
 	cases := []struct{ name, calls string }{
 		{"create", "create"},
 		{"limits", "create,limits,close11"},
@@ -83,8 +85,7 @@ func TestRunSyscallFailures(t *testing.T) {
 		{"resume", "create,limits,process,assign,snapshot,first,thread,resume,close14,close13,close12,close11"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+		t.Run(tc.name, func(t *testing.T) { //nolint:paralleltest // inherits the serial parent environment
 			runSyscallFailureCase(t, tc.name, tc.calls)
 		})
 	}
@@ -150,7 +151,7 @@ func TestRunStartFailure(t *testing.T) {
 }
 
 func TestRunInvalidPID(t *testing.T) {
-	t.Parallel()
+	t.Setenv(testutil.HelperProcessEnv, "1")
 	pin := &pinCalls{}
 	runner := &winExecutor{cfg: Config{SandboxRoot: t.TempDir()}, sys: pin.syscalls()}
 	runner.processPID = func(process *os.Process) int {
@@ -172,7 +173,7 @@ func TestRunInvalidPID(t *testing.T) {
 }
 
 func TestRunTerminatesJobOnCancel(t *testing.T) {
-	t.Parallel()
+	t.Setenv(testutil.HelperProcessEnv, "1")
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	pin := &pinCalls{sentinel: errors.New("stop after cancellation")}
@@ -200,7 +201,7 @@ func TestRunTerminatesJobOnCancel(t *testing.T) {
 }
 
 func TestRunStartsChildSuspended(t *testing.T) {
-	t.Parallel()
+	t.Setenv(testutil.HelperProcessEnv, "1")
 	var previous []uint32
 	sys := winSyscalls{resumeThread: func(h windows.Handle) (uint32, error) {
 		count, err := windows.ResumeThread(h)

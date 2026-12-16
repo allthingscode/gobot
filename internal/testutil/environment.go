@@ -3,17 +3,33 @@ package testutil
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
+
+// HelperProcessEnv marks test binary re-execs that inherit their parent's fixture.
+const HelperProcessEnv = "GOBOT_TEST_HELPER_PROCESS"
+
+// MarkHelperProcess marks cmd as a helper, preserving its configured environment.
+func MarkHelperProcess(cmd *exec.Cmd) {
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, HelperProcessEnv+"=1")
+}
 
 // RunHermeticTests isolates package-wide fallbacks before any parallel tests run.
 // Test executables exit after this returns, so no ambient values need restoring.
 // Cleanup callbacks run after the tests, before removing the fixture root.
 func RunHermeticTests(m *testing.M, cleanup ...func()) (code int) {
-	// MCP protocol helpers inherit the parent's fixture and may call os.Exit or
+	// Helpers inherit the parent's fixture and may call os.Exit or
 	// be killed. They must not allocate a root whose deferred cleanup cannot run.
-	if os.Getenv("GO_WANT_MCP_HELPER") == "1" {
+	if os.Getenv(HelperProcessEnv) == "1" {
+		if !inheritedFixture(os.Getenv("GOBOT_HOME")) {
+			fmt.Fprintln(os.Stderr, "helper marker without inherited test fixture")
+			return 1
+		}
 		return m.Run()
 	}
 	root, err := os.MkdirTemp("", "gobot-tests-*")
@@ -37,6 +53,19 @@ func RunHermeticTests(m *testing.M, cleanup ...func()) (code int) {
 		}
 	}
 	return m.Run()
+}
+
+// Helpers may redirect TMP to a private directory, so the root is identified by
+// its fixture name and existence rather than by the helper's os.TempDir().
+func inheritedFixture(home string) bool {
+	if !filepath.IsAbs(home) {
+		return false
+	}
+	if ok, err := filepath.Match("gobot-tests-*", filepath.Base(home)); err != nil || !ok {
+		return false
+	}
+	info, err := os.Stat(home) //nolint:gosec // test-only existence check of the inherited fixture root
+	return err == nil && info.IsDir()
 }
 
 // IsolateEnvironment gives a serial test its own home, storage and empty secrets

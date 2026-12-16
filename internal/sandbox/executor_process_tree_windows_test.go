@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/allthingscode/gobot/internal/testutil"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +65,7 @@ func TestExecutorProcessTreeStartupConsumesTimeout(t *testing.T) {
 }
 
 func TestExecutorEnforcesMemoryLimit(t *testing.T) {
+	t.Setenv(testutil.HelperProcessEnv, "1")
 	t.Setenv(sandboxHelperEnv, "1")
 
 	runner := New(Config{
@@ -87,6 +89,7 @@ func TestExecutorEnforcesMemoryLimit(t *testing.T) {
 
 func sandboxProcessTreeHelper(t *testing.T, ctx context.Context, cfg Config, timeoutFactory ...func(context.Context, time.Duration) (context.Context, context.CancelFunc)) *treeHelper {
 	t.Helper()
+	t.Setenv(testutil.HelperProcessEnv, "1")
 	t.Setenv(sandboxHelperEnv, "1")
 
 	pidFile := t.TempDir() + `\grandchild.pid`
@@ -216,7 +219,7 @@ func runTreeParentHelper(args []string) {
 	}
 
 	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestSandboxHelperProcess$", "--", "tree-grandchild") //nolint:gosec // test helper executes current test binary
-	cmd.Env = os.Environ()
+	testutil.MarkHelperProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "start grandchild: %v\n", err)
 		os.Exit(2)
