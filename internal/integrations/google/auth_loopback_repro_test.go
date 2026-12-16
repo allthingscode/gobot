@@ -7,33 +7,14 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
 )
 
-// B-092 reproductions. Each test re-executes itself so every run gets a fresh
-// http.DefaultServeMux; waitForAuthCode registers "/" on it globally.
-const loopbackReproEnv = "GOBOT_OAUTH_LOOPBACK_REPRO"
-
 type authResult struct {
 	code string
 	err  error
-}
-
-func runLoopbackRepro(t *testing.T, name string, body func(t *testing.T)) {
-	t.Helper()
-	if os.Getenv(loopbackReproEnv) == name {
-		body(t)
-		return
-	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+name+"$", "-test.v") //nolint:gosec // re-executes this test binary with a fixed selector
-	cmd.Env = append(os.Environ(), loopbackReproEnv+"="+name, "GO_WANT_MCP_HELPER=1")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%s reproduction failed: %v\n%s", name, err, out)
-	}
 }
 
 func freeLoopbackPort(t *testing.T) int {
@@ -60,7 +41,7 @@ func startWaitForAuthCode(port int) <-chan authResult {
 				done <- authResult{err: fmt.Errorf("waitForAuthCode panicked: %v", r)}
 			}
 		}()
-		code, err := waitForAuthCode(port)
+		code, err := waitForAuthCode(port, "expected")
 		done <- authResult{code: code, err: err}
 	}()
 	return done
@@ -132,61 +113,57 @@ func callbackOnce(t *testing.T, query string) authResult {
 
 func TestLoopbackReproRepeatedCallDoesNotPanic(t *testing.T) {
 	t.Parallel()
-	runLoopbackRepro(t, "TestLoopbackReproRepeatedCallDoesNotPanic", func(t *testing.T) {
-		t.Helper()
-		if got := callbackOnce(t, "code=first"); got.err != nil {
-			t.Fatal(got.err)
-		}
-		if got := callbackOnce(t, "code=second"); got.err != nil {
-			t.Fatalf("second waitForAuthCode in one process failed (DefaultServeMux registration): %v", got.err)
-		}
-	})
+	if got := callbackOnce(t, "code=first&state=expected"); got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got := callbackOnce(t, "code=second&state=expected"); got.err != nil {
+		t.Fatalf("second waitForAuthCode in one process failed (DefaultServeMux registration): %v", got.err)
+	}
 }
 
 func TestLoopbackReproSecondRequestDoesNotBlock(t *testing.T) {
 	t.Parallel()
-	runLoopbackRepro(t, "TestLoopbackReproSecondRequestDoesNotBlock", func(t *testing.T) {
-		t.Helper()
-		port := freeLoopbackPort(t)
-		done := startWaitForAuthCode(port)
-		conn := dialLoopback(t, port)
-		defer func() { _ = conn.Close() }()
-		if _, err := sendCallback(t, conn, "code=first"); err != nil {
-			t.Fatal(err)
-		}
-		<-done
-		// A second callback (retry, favicon, double click) on the kept-alive
-		// connection must be answered or refused, never left hanging. The
-		// deadline bounds liveness only; it is not a timing assertion.
-		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		_, err := sendCallback(t, conn, "code=second")
-		var netErr net.Error
-		if errors.As(err, &netErr) && netErr.Timeout() {
-			t.Fatalf("second callback handler blocked on an unbuffered channel after waitForAuthCode returned: %v", err)
-		}
-	})
+	port := freeLoopbackPort(t)
+	done := startWaitForAuthCode(port)
+	conn := dialLoopback(t, port)
+	defer func() { _ = conn.Close() }()
+	if _, err := sendCallback(t, conn, "code=first&state=expected"); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	// A second callback (retry, favicon, double click) on the kept-alive
+	// connection must be answered or refused, never left hanging. The
+	// deadline bounds liveness only; it is not a timing assertion.
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := sendCallback(t, conn, "code=second&state=expected")
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		t.Fatalf("second callback handler blocked on an unbuffered channel after waitForAuthCode returned: %v", err)
+	}
 }
 
 func TestLoopbackReproRejectsMissingState(t *testing.T) {
 	t.Parallel()
-	runLoopbackRepro(t, "TestLoopbackReproRejectsMissingState", func(t *testing.T) {
-		t.Helper()
-		got := callbackOnce(t, "code=injected")
-		if got.err == nil {
-			t.Fatalf("callback without a state parameter was accepted; code %q", got.code)
-		}
-	})
+	got := callbackOnce(t, "code=injected")
+	if got.err == nil {
+		t.Fatalf("callback without a state parameter was accepted; code %q", got.code)
+	}
 }
 
 func TestLoopbackReproReportsAccessDenied(t *testing.T) {
 	t.Parallel()
-	runLoopbackRepro(t, "TestLoopbackReproReportsAccessDenied", func(t *testing.T) {
-		t.Helper()
-		got := callbackOnce(t, "error=access_denied")
-		if got.err == nil || !strings.Contains(got.err.Error(), "access_denied") {
-			t.Fatalf("access_denied callback not reported explicitly: %v", got.err)
-		}
-	})
+	got := callbackOnce(t, "error=access_denied&state=expected")
+	if got.err == nil || !strings.Contains(got.err.Error(), "access_denied") {
+		t.Fatalf("access_denied callback not reported explicitly: %v", got.err)
+	}
+}
+
+func TestLoopbackRejectsWrongState(t *testing.T) {
+	t.Parallel()
+	got := callbackOnce(t, "code=injected&state=wrong")
+	if got.err == nil || !strings.Contains(got.err.Error(), "state") {
+		t.Fatalf("wrong state was not rejected: %v", got.err)
+	}
 }

@@ -2,6 +2,10 @@ package google
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -66,17 +70,25 @@ func AuthorizeInteractive(secretsRoot string, scopes []string) error {
 
 	const port = 8080
 	redirectURI := fmt.Sprintf("http://localhost:%d", port)
-	fullAuthURL := buildAuthURL(clientID, redirectURI, scopes)
+	stateValue, err := randomOAuthValue()
+	if err != nil {
+		return fmt.Errorf("generate OAuth state: %w", err)
+	}
+	verifier, err := randomOAuthValue()
+	if err != nil {
+		return fmt.Errorf("generate PKCE verifier: %w", err)
+	}
+	fullAuthURL := buildAuthURL(clientID, redirectURI, scopes, stateValue, verifier)
 
 	fmt.Println("Please open the following URL in your browser to authorize gobot:")
 	fmt.Println("\n" + fullAuthURL + "\n")
 
-	code, err := waitForAuthCode(port)
+	code, err := waitForAuthCode(port, stateValue)
 	if err != nil {
 		return fmt.Errorf("wait for auth code: %w", err)
 	}
 
-	token, err := exchangeCode(context.Background(), code, clientID, clientSecret, redirectURI)
+	token, err := exchangeCode(context.Background(), code, clientID, clientSecret, redirectURI, verifier)
 	if err != nil {
 		return fmt.Errorf("token exchange: %w", err)
 	}
@@ -105,7 +117,15 @@ func resolveClientCredentials(secretsRoot string) (clientID, clientSecret string
 	return cs.Installed.ClientID, cs.Installed.ClientSecret, nil
 }
 
-func buildAuthURL(clientID, redirectURI string, scopes []string) string {
+func randomOAuthValue() (string, error) {
+	var value [32]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", fmt.Errorf("read random bytes: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(value[:]), nil
+}
+
+func buildAuthURL(clientID, redirectURI string, scopes []string, stateValue, verifier string) string {
 	v := url.Values{}
 	v.Set("client_id", clientID)
 	v.Set("redirect_uri", redirectURI)
@@ -113,47 +133,79 @@ func buildAuthURL(clientID, redirectURI string, scopes []string) string {
 	v.Set("scope", strings.Join(scopes, " "))
 	v.Set("access_type", "offline")
 	v.Set("prompt", "consent")
+	v.Set("state", stateValue)
+	challenge := sha256.Sum256([]byte(verifier))
+	v.Set("code_challenge", base64.RawURLEncoding.EncodeToString(challenge[:]))
+	v.Set("code_challenge_method", "S256")
 	return authURL + "?" + v.Encode()
 }
 
-func waitForAuthCode(port int) (string, error) {
-	codeChan := make(chan string)
-	errChan := make(chan error)
+type loopbackResult struct {
+	code string
+	err  error
+}
 
-	// Use ListenConfig to satisfy noctx linter, although this is a short-lived
-	// local listener for the OAuth flow.
+func callbackResult(r *http.Request, expectedState string) loopbackResult {
+	query := r.URL.Query()
+	stateValue := query.Get("state")
+	if stateValue == "" || subtle.ConstantTimeCompare([]byte(stateValue), []byte(expectedState)) != 1 {
+		return loopbackResult{err: fmt.Errorf("invalid or missing OAuth state")}
+	}
+	if oauthErr := query.Get("error"); oauthErr != "" {
+		return loopbackResult{err: fmt.Errorf("OAuth authorization error: %s", oauthErr)}
+	}
+	if code := query.Get("code"); code != "" {
+		return loopbackResult{code: code}
+	}
+	return loopbackResult{err: fmt.Errorf("no code in redirect")}
+}
+
+func authCallbackHandler(expectedState string, results chan<- loopbackResult) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		result := callbackResult(r, expectedState)
+		if result.err != nil {
+			http.Error(w, result.err.Error(), http.StatusBadRequest)
+		} else {
+			_, _ = fmt.Fprint(w, "Authorization successful! You can close this tab and return to your terminal.")
+		}
+		select {
+		case results <- result:
+		default:
+		}
+	}
+}
+
+func waitForAuthCode(port int, expectedState string) (string, error) {
+	results := make(chan loopbackResult, 1)
 	lc := net.ListenConfig{}
-	l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("localhost:%d", port))
+	listener, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("localhost:%d", port))
 	if err != nil {
 		return "", fmt.Errorf("failed to listen on localhost:%d: %w", port, err)
 	}
-	defer func() { _ = l.Close() }()
-
-	srv := &http.Server{
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		code := r.URL.Query().Get("code")
-		if code == "" {
-			fmt.Fprintf(w, "No code found in redirect. Check gobot logs.")
-			errChan <- fmt.Errorf("no code in redirect")
-			return
-		}
-		fmt.Fprintf(w, "Authorization successful! You can close this tab and return to your terminal.")
-		codeChan <- code
-	})
-
-	go func() {
-		if err := srv.Serve(l); err != http.ErrServerClosed {
-			errChan <- err
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", authCallbackHandler(expectedState, results))
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			_ = srv.Close()
 		}
 	}()
-
+	go func() {
+		if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
+			select {
+			case results <- loopbackResult{err: err}:
+			default:
+			}
+		}
+	}()
 	select {
-	case code := <-codeChan:
-		return code, nil
-	case err := <-errChan:
-		return "", fmt.Errorf("auth server error: %w", err)
+	case result := <-results:
+		if result.err != nil {
+			return "", fmt.Errorf("auth server error: %w", result.err)
+		}
+		return result.code, nil
 	case <-time.After(5 * time.Minute):
 		return "", fmt.Errorf("timeout waiting for browser authorization")
 	}
@@ -190,13 +242,14 @@ func persistToken(secretsRoot string, token *storedToken) error {
 	return nil
 }
 
-func exchangeCode(ctx context.Context, code, clientID, clientSecret, redirectURI string) (*storedToken, error) {
+func exchangeCode(ctx context.Context, code, clientID, clientSecret, redirectURI, verifier string) (*storedToken, error) {
 	data := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
 		"client_id":     {clientID},
 		"client_secret": {clientSecret},
 		"redirect_uri":  {redirectURI},
+		"code_verifier": {verifier},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenRefreshURL, strings.NewReader(data.Encode()))
 	if err != nil {

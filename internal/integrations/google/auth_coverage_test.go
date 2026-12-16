@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -106,7 +107,7 @@ func TestAPIGet_401Error(t *testing.T) {
 
 func TestBuildAuthURL(t *testing.T) {
 	t.Parallel()
-	result := buildAuthURL("client-id-123", "http://localhost:8080/callback", []string{"scope1", "scope2"})
+	result := buildAuthURL("client-id-123", "http://localhost:8080/callback", []string{"scope1", "scope2"}, "state", "verifier")
 	if !strings.Contains(result, "client-id-123") {
 		t.Errorf("expected client-id in URL, got %q", result)
 	}
@@ -119,6 +120,20 @@ func TestBuildAuthURL(t *testing.T) {
 }
 
 // ── doGoogleRequest error status ──────────────────────────────────────────────
+
+func TestBuildAuthURLPKCE(t *testing.T) {
+	t.Parallel()
+	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+	parsed, err := url.Parse(buildAuthURL("client", "http://localhost", nil, "expected", verifier))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := parsed.Query()
+	if query.Get("state") != "expected" || query.Get("code_challenge_method") != "S256" ||
+		query.Get("code_challenge") != "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM" {
+		t.Fatalf("unexpected OAuth parameters: %v", query)
+	}
+}
 
 func TestDoGoogleRequest_ErrorStatus(t *testing.T) {
 	t.Parallel()
