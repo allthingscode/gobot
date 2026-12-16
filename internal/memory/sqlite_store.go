@@ -187,11 +187,7 @@ func recoverStrandedTable(tx *sql.Tx, old string, version int, execute func(*sql
 		return 0, 0, err
 	}
 	if current {
-		count, mergeErr := mergeStrandedMemory(tx, old, execute)
-		if mergeErr != nil {
-			return 0, 0, mergeErr
-		}
-		return 2, count, nil
+		return mergeIntoCurrentMemory(tx, old, version, execute)
 	}
 	if !strandedVersionMatches(old, version) {
 		return 0, 0, fmt.Errorf("stranded memory table %s at version %d; preserving existing tables", old, version)
@@ -200,6 +196,60 @@ func recoverStrandedTable(tx *sql.Tx, old string, version int, execute func(*sql
 		return 0, 0, fmt.Errorf("restore stranded table %s: %w", old, err)
 	}
 	return version, -1, nil
+}
+
+func mergeIntoCurrentMemory(tx *sql.Tx, old string, version int, execute func(*sql.Tx, string) error) (resultVersion, countRecovered int, resultErr error) {
+	if old == legacyMemoryTable && version == 0 {
+		v1, err := isVersionOneMemoryShape(tx)
+		if err != nil {
+			return 0, 0, err
+		}
+		if v1 {
+			count, err := mergeLegacyIntoVersionOne(tx, execute)
+			if err != nil {
+				return 0, 0, err
+			}
+			return 1, count, nil
+		}
+	}
+	count, err := mergeStrandedMemory(tx, old, execute)
+	if err != nil {
+		return 0, 0, err
+	}
+	return 2, count, nil
+}
+
+func isVersionOneMemoryShape(tx *sql.Tx) (bool, error) {
+	var total, expected int
+	err := tx.QueryRowContext(context.Background(), `SELECT count(*),
+		count(*) FILTER (WHERE name IN ('namespace', 'content', 'timestamp'))
+		FROM pragma_table_info('memory_fts')`).Scan(&total, &expected)
+	if err != nil {
+		return false, fmt.Errorf("inspect current memory schema: %w", err)
+	}
+	return total == 3 && expected == 3, nil
+}
+
+func mergeLegacyIntoVersionOne(tx *sql.Tx, execute func(*sql.Tx, string) error) (int, error) {
+	stmt := `INSERT INTO memory_fts(namespace, content, timestamp)
+		SELECT DISTINCT source.ns, source.content, source.timestamp
+		FROM (SELECT 'session:' || session_key AS ns, content, timestamp FROM memory_fts_old) AS source
+		WHERE NOT EXISTS (SELECT 1 FROM memory_fts AS current
+			WHERE current.namespace IS source.ns AND current.content IS source.content
+			AND current.timestamp IS source.timestamp)`
+	if err := execute(tx, stmt); err != nil {
+		return 0, fmt.Errorf("merge stranded table %s: %w", legacyMemoryTable, err)
+	}
+	var count int
+	if err := tx.QueryRowContext(context.Background(), `SELECT changes()`).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count recovered rows from %s: %w", legacyMemoryTable, err)
+	}
+	for _, stmt := range []string{"DROP TABLE memory_fts_old", "PRAGMA user_version = 1"} {
+		if err := execute(tx, stmt); err != nil {
+			return 0, fmt.Errorf("finish recovery of %s: %w", legacyMemoryTable, err)
+		}
+	}
+	return count, nil
 }
 
 func strandedVersionMatches(old string, version int) bool {

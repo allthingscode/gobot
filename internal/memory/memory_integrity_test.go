@@ -450,3 +450,102 @@ func checkStrandedMemoryWithUnstampedV2Schema(t *testing.T, tc struct {
 		t.Fatalf("fact count = %d, error = %v", count, err)
 	}
 }
+
+func legacyBesideVersionOneFixture(t *testing.T, overlap bool) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), memoryDBFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	stmts := []string{
+		`CREATE VIRTUAL TABLE memory_fts USING fts5(session_key UNINDEXED, content, timestamp UNINDEXED)`,
+		`INSERT INTO memory_fts VALUES('s', 'shared', '2026-01-01'), ('t', 'older', '2026-01-02')`,
+		`ALTER TABLE memory_fts RENAME TO memory_fts_old`,
+		`CREATE VIRTUAL TABLE memory_fts USING fts5(namespace UNINDEXED, content, timestamp UNINDEXED)`,
+		`PRAGMA user_version = 0`,
+	}
+	if overlap {
+		stmts = append(stmts, `INSERT INTO memory_fts VALUES('session:s', 'shared', '2026-01-01'), ('global', 'newer', '2026-01-03')`)
+	}
+	for _, stmt := range stmts {
+		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+func TestLegacyStrandedBesideVersionOne(t *testing.T) {
+	t.Parallel()
+	for _, overlap := range []bool{false, true} {
+		t.Run(fmt.Sprintf("overlap_%t", overlap), func(t *testing.T) {
+			t.Parallel()
+			db := legacyBesideVersionOneFixture(t, overlap)
+			if err := initMemorySchema(db); err != nil {
+				t.Fatal(err)
+			}
+			checkLegacyVersionOneRecovery(t, db, overlap)
+		})
+	}
+}
+
+func checkLegacyVersionOneRecovery(t *testing.T, db *sql.DB, overlap bool) {
+	t.Helper()
+	facts := [][3]string{{"session:s", "shared", "2026-01-01"}, {"session:t", "older", "2026-01-02"}}
+	if overlap {
+		facts = append(facts, [3]string{"global", "newer", "2026-01-03"})
+	}
+	for _, fact := range facts {
+		var count int
+		err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM memory_fts WHERE namespace IS ? AND content IS ? AND timestamp IS ?`, fact[0], fact[1], fact[2]).Scan(&count)
+		if err != nil || count != 1 {
+			t.Fatalf("fact %v: count = %d, error = %v", fact, count, err)
+		}
+	}
+	var version, importance, old, total int
+	for _, query := range []struct {
+		sql string
+		out *int
+	}{
+		{"PRAGMA user_version", &version},
+		{`SELECT count(*) FROM pragma_table_info('memory_fts') WHERE name = 'importance'`, &importance},
+		{`SELECT count(*) FROM sqlite_master WHERE name = 'memory_fts_old'`, &old},
+		{`SELECT count(*) FROM memory_fts`, &total},
+	} {
+		if err := db.QueryRowContext(context.Background(), query.sql).Scan(query.out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if version != 2 || importance != 1 || old != 0 || total != len(facts) {
+		t.Fatalf("version=%d importance=%d old=%d total=%d", version, importance, old, total)
+	}
+}
+
+func TestLegacyBesideVersionOneRecoveryRollsBack(t *testing.T) {
+	t.Parallel()
+	for _, boundary := range []int{2, 3} {
+		t.Run(fmt.Sprint(boundary), func(t *testing.T) {
+			t.Parallel()
+			db := legacyBesideVersionOneFixture(t, true)
+			before := memorySnapshot(t, db)
+			injected := errors.New("injected recovery failure")
+			err := migrateMemorySchema(db, failAtMigrationBoundary(boundary, injected))
+			if !errors.Is(err, injected) {
+				t.Fatalf("recovery error = %v", err)
+			}
+			if after := memorySnapshot(t, db); after != before {
+				t.Fatalf("rollback changed database: before %q, after %q", before, after)
+			}
+			var count int
+			err = db.QueryRowContext(context.Background(), `SELECT count(*) FROM memory_fts_old WHERE (session_key = 's' AND content = 'shared' AND timestamp = '2026-01-01') OR (session_key = 't' AND content = 'older' AND timestamp = '2026-01-02')`).Scan(&count)
+			if err != nil || count != 2 {
+				t.Fatalf("old facts = %d, error = %v", count, err)
+			}
+			err = db.QueryRowContext(context.Background(), `SELECT count(*) FROM memory_fts WHERE (namespace = 'session:s' AND content = 'shared' AND timestamp = '2026-01-01') OR (namespace = 'global' AND content = 'newer' AND timestamp = '2026-01-03')`).Scan(&count)
+			if err != nil || count != 2 {
+				t.Fatalf("current facts = %d, error = %v", count, err)
+			}
+		})
+	}
+}
