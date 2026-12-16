@@ -224,11 +224,10 @@ func checkSecretsRoundtripFor(goos string, store secrets.Roundtripper) Result {
 }
 
 func checkSecurityStore(cfg *config.Config) Result {
-	ws := filepath.Join(cfg.StorageRoot(), "workspace")
-	secretsFile := filepath.Join(ws, "dpapi_secrets.json")
-
-	_, err := os.Stat(secretsFile)
-	exists := err == nil
+	exists, err := secrets.NewSecretsStore(cfg.StorageRoot()).Exists()
+	if err != nil {
+		return Result{Name: "security store", OK: false, Detail: err.Error()}
+	}
 
 	keyPath := secrets.KeyFilePath()
 	if keyPath == "" { // Windows
