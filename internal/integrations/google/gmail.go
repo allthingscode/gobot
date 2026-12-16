@@ -1,5 +1,5 @@
 // package google provides OAuth2 token management and email delivery via the Gmail API.
-// It uses only the standard library and the internal reporter package â€” no Google SDK required.
+// It uses only the standard library and the internal reporter package - no Google SDK required.
 package google
 
 import (

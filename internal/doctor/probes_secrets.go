@@ -21,13 +21,11 @@ type tokenExpiry struct {
 	RefreshToken string    `json:"refresh_token"`
 }
 
-const unreadableGoogleToken = "stored Google token unreadable on this machine; run gobot reauth"
-
 // checkGoogleToken inspects the encrypted owner without refreshing it.
 func checkGoogleToken(secretsRoot string) Result {
 	tok, err := google.InspectToken(secretsRoot)
 	if err != nil {
-		return Result{Name: "google token", Critical: true, Detail: unreadableGoogleToken, Remediation: unreadableGoogleToken}
+		return Result{Name: "google token", Critical: true, Detail: google.UnreadableTokenMessage, Remediation: google.UnreadableTokenMessage}
 	}
 	if tok == nil {
 		return Result{Name: "google token", Detail: "not found", Remediation: "Run 'gobot reauth' to generate a new token."}
