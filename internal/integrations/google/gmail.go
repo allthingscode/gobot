@@ -1,5 +1,5 @@
 // package google provides OAuth2 token management and email delivery via the Gmail API.
-// It uses only the standard library and the internal reporter package — no Google SDK required.
+// It uses only the standard library and the internal reporter package â€” no Google SDK required.
 package google
 
 import (
@@ -9,16 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/allthingscode/gobot/internal/resilience"
-	"github.com/allthingscode/gobot/internal/state"
 )
 
 // ErrNeedsReauth is returned when the OAuth2 token is expired and cannot be refreshed
@@ -85,42 +81,13 @@ type Service struct {
 	httpClient  *http.Client
 }
 
-// NewService loads OAuth2 credentials from {secretsRoot}/token.json and returns a Service.
+// NewService loads credentials from the canonical Google token owner.
 func NewService(ctx context.Context, secretsRoot string) (*Service, error) {
-	tokenPath := filepath.Join(secretsRoot, "token.json")
-	data, err := os.ReadFile(tokenPath)
+	tok, err := LoadToken(ctx, secretsRoot)
 	if err != nil {
-		return nil, fmt.Errorf("token.json not found at %s: %w", tokenPath, err)
+		return nil, fmt.Errorf("load Gmail token: %w", err)
 	}
-
-	var tok storedToken
-	if err := json.Unmarshal(data, &tok); err != nil {
-		return nil, fmt.Errorf("invalid token.json: %w", err)
-	}
-
-	if tok.expired() {
-		if tok.RefreshToken == "" {
-			return nil, ErrNeedsReauth
-		}
-		if err := refreshToken(ctx, &tok, TimeoutClient); err != nil {
-			if strings.Contains(err.Error(), "invalid_grant") {
-				return nil, ErrNeedsReauth
-			}
-			return nil, fmt.Errorf("token refresh failed: %w", err)
-		}
-		updated, err := json.Marshal(tok) //nolint:gosec // G117: refresh token must be persisted for future refreshes
-		if err != nil {
-			slog.Warn("marshal refreshed Gmail token", "err", err)
-		} else if err := state.WriteFileAtomic(tokenPath, updated, 0o600); err != nil {
-			slog.Warn("save refreshed Gmail token", "path", tokenPath, "err", err)
-		}
-	}
-
-	return &Service{
-		accessToken: tok.Token,
-		baseURL:     gmailBaseURL,
-		httpClient:  TimeoutClient,
-	}, nil
+	return &Service{accessToken: tok.Token, baseURL: gmailBaseURL, httpClient: TimeoutClient}, nil
 }
 
 // Send delivers an email via the Gmail API.

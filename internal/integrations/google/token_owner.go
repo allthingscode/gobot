@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,10 @@ func SaveToken(ctx context.Context, secretsRoot string, tok *Token) error {
 
 // LoadToken migrates and refreshes credentials through the canonical store.
 func LoadToken(ctx context.Context, secretsRoot string) (*Token, error) {
+	return loadTokenWithClient(ctx, secretsRoot, TimeoutClient)
+}
+
+func loadTokenWithClient(ctx context.Context, secretsRoot string, client *http.Client) (*Token, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("load Google token: %w", err)
 	}
@@ -54,7 +59,7 @@ func LoadToken(ctx context.Context, secretsRoot string) (*Token, error) {
 	if tok.RefreshToken == "" {
 		return nil, fmt.Errorf("expired Google token: %w", ErrNeedsReauth)
 	}
-	if err := refreshToken(ctx, tok, TimeoutClient); err != nil {
+	if err := refreshToken(ctx, tok, client); err != nil {
 		if strings.Contains(err.Error(), "invalid_grant") {
 			return nil, fmt.Errorf("refresh Google token: %w", ErrNeedsReauth)
 		}

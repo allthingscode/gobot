@@ -2,12 +2,14 @@
 package google
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -17,7 +19,7 @@ const reproFresh = "refreshed-access"
 func reproEndpoint(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"access_token":"refreshed-access","expires_in":3600}`))
+		_, _ = w.Write([]byte(`{"access_token":"refreshed-access","refresh_token":"rotated-refresh","expires_in":3600}`))
 	}))
 	t.Cleanup(server.Close)
 	return server
@@ -35,54 +37,43 @@ func TestTokenOwnerReproDivergence(t *testing.T) {
 	if err := persistToken(root, tok); err != nil {
 		t.Fatalf("seed token copies: %v", err)
 	}
-	if err := refreshAndSaveToken(context.Background(), tok, GoogleTokenPath(root), server.Client()); err != nil {
-		t.Fatalf("refresh: %v", err)
+	got, err := bearerTokenWithClient(context.Background(), root, server.Client())
+	if err != nil || got != reproFresh {
+		t.Fatalf("refresh: %q, %v", got, err)
 	}
-	if tok.Token != reproFresh {
-		t.Fatalf("refresh returned %q", tok.Token)
+	service, err := NewService(context.Background(), root)
+	if err != nil || service.accessToken != reproFresh {
+		t.Fatalf("gmail token: %v, %v", service, err)
 	}
-	stored, err := tokenStore(root).Get("google_oauth_token")
-	if err != nil {
-		t.Fatalf("read store: %v", err)
-	}
-	var storeToken storedToken
-	if err := json.Unmarshal([]byte(stored), &storeToken); err != nil {
-		t.Fatalf("decode store: %v", err)
-	}
-	data, err := os.ReadFile(filepath.Join(root, "gmail", "token.json"))
-	if err != nil {
-		t.Fatalf("read gmail copy: %v", err)
-	}
-	var gmailToken storedToken
-	if err := json.Unmarshal(data, &gmailToken); err != nil {
-		t.Fatalf("decode gmail copy: %v", err)
-	}
-	fileToken, _, err := loadTokenFromFile(root)
-	if err != nil {
-		t.Fatalf("read google copy: %v", err)
-	}
-	for name, value := range map[string]string{"store": storeToken.Token, "google file": fileToken.Token, "gmail file": gmailToken.Token} {
-		if value != reproFresh {
-			t.Errorf("%s owner has %q; want %q", name, value, reproFresh)
-		}
+	owned, err := LoadToken(context.Background(), root)
+	if err != nil || owned.Token != reproFresh || owned.RefreshToken != "rotated-refresh" {
+		t.Fatalf("owner token: %v, %v", owned, err)
 	}
 }
 
-func TestReproRefreshPersistenceFailure(t *testing.T) {
-	t.Parallel()
+func TestReproRefreshPersistenceFailure(t *testing.T) { //nolint:paralleltest // Captures the process-wide logger.
+	var logs bytes.Buffer
+	oldLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
 	server := reproEndpoint(t)
+	root := filepath.Join(t.TempDir(), "secrets")
 	tok := reproToken(server.URL)
-	// An existing directory cannot be replaced by the atomic token file.
-	path := filepath.Join(t.TempDir(), "token.json")
-	if err := os.Mkdir(path, 0o700); err != nil {
+	if err := SaveToken(context.Background(), root, tok); err != nil {
 		t.Fatal(err)
 	}
-	err := refreshAndSaveToken(context.Background(), tok, path, server.Client())
-	if tok.Token != reproFresh {
-		t.Fatalf("refresh did not succeed: %v", err)
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(root), "workspace", "dpapi_secrets.json"), []byte("invalid"), 0o600); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"access_token":"refreshed-access","expires_in":3600}`))
+	})
+	got, err := loadTokenWithClient(context.Background(), root, server.Client())
+	if err != nil || got.Token != reproFresh {
+		t.Fatalf("refresh: %v, %v", got, err)
 	}
-	if err == nil {
-		t.Error("refresh silently dropped token file persistence failure")
+	if !strings.Contains(logs.String(), "save refreshed Google token") {
+		t.Fatal("missing refresh persistence warning")
 	}
 }
 

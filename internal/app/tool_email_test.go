@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -228,14 +226,9 @@ func TestGmailTools_Execute_Validation(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
-	// Create a dummy token.json to avoid auth errors during arg validation
-	// for tests that expect an arg validation error.
-	tok := map[string]any{
-		"token":  "dummy",
-		"expiry": time.Now().Add(1 * time.Hour).Format(time.RFC3339),
+	if err := google.SaveToken(context.Background(), tmp, &google.Token{Token: "dummy", Expiry: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
 	}
-	tokData, _ := json.Marshal(tok)
-	_ = os.WriteFile(filepath.Join(tmp, "token.json"), tokData, 0o600)
 
 	tests := []struct {
 		name   string

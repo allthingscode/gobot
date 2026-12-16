@@ -256,7 +256,7 @@ func TestCmdTasksRequireOAuthToken(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected OAuth token error")
 			}
-			if !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "google_token.json not found") {
+			if !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Google OAuth credentials unavailable") {
 				t.Fatalf("expected deterministic auth error, got %v", err)
 			}
 		})
@@ -401,7 +401,7 @@ func TestCmdCalendarRequiresOAuthToken(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected OAuth token error")
 	}
-	if !strings.Contains(err.Error(), "calendar") || !strings.Contains(err.Error(), "google_token.json not found") {
+	if !strings.Contains(err.Error(), "calendar") || !strings.Contains(err.Error(), "AUTH_EXPIRED") {
 		t.Fatalf("expected deterministic auth error, got %v", err)
 	}
 }

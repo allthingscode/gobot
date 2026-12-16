@@ -165,15 +165,7 @@ func deliveryToken(t *testing.T, root, mode string) {
 	if mode == deliveryExpired {
 		expiry = time.Now().Add(-time.Hour)
 	}
-	data, err := json.Marshal(map[string]any{"token": "synthetic", "expiry": expiry})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(root, "gmail")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "token.json"), data, 0o600); err != nil {
+	if err := google.SaveToken(context.Background(), root, &google.Token{Token: "synthetic", Expiry: expiry}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -249,7 +241,7 @@ func TestCronDeliveryEmail(t *testing.T) {
 				if mode == deliveryExpired && !errors.Is(err, google.ErrNeedsReauth) {
 					t.Fatalf("lost auth cause: %v", err)
 				}
-				if mode == deliveryMissing && !errors.Is(err, os.ErrNotExist) {
+				if mode == deliveryMissing && !errors.Is(err, google.ErrNeedsReauth) {
 					t.Fatalf("lost missing token cause: %v", err)
 				}
 				wantSends := 0

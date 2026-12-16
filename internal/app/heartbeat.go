@@ -29,7 +29,7 @@ type HeartbeatRunner struct {
 	storageRoot      string
 	apiKey           string
 	tgToken          string
-	gmailSecretsPath string // directory containing token.json; empty = skip Gmail probe
+	gmailSecretsPath string // root secrets directory; empty = skip Gmail probe
 	interval         time.Duration
 }
 
@@ -44,7 +44,7 @@ func NewHeartbeatRunner(cfg *config.Config, token string, sender AlertSender) *H
 		storageRoot:      cfg.StorageRoot(),
 		apiKey:           cfg.GeminiAPIKey(),
 		tgToken:          token,
-		gmailSecretsPath: filepath.Join(cfg.SecretsRoot(), "gmail"),
+		gmailSecretsPath: cfg.SecretsRoot(),
 		interval:         cfg.HeartbeatInterval(),
 	}
 }

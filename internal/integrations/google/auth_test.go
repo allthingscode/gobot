@@ -66,13 +66,9 @@ func TestBearerToken_ExpiredRefreshes(t *testing.T) {
 	if got != "new-token" {
 		t.Errorf("want new-token, got %q", got)
 	}
-	tokenData, err := os.ReadFile(GoogleTokenPath(dir))
+	refreshed, err := LoadToken(context.Background(), dir)
 	if err != nil {
 		t.Fatalf("read refreshed token: %v", err)
-	}
-	var refreshed storedToken
-	if err := json.Unmarshal(tokenData, &refreshed); err != nil {
-		t.Fatalf("unmarshal refreshed token: %v", err)
 	}
 	if refreshed.Token != "new-token" {
 		t.Fatalf("persisted token = %q, want new-token", refreshed.Token)
@@ -349,7 +345,7 @@ func writeToken(t *testing.T, dir string, tok storedToken) {
 	}
 }
 
-// redirectClient returns an *http.Client that rewrites the URL prefix from → to.
+// redirectClient returns an *http.Client that rewrites the URL prefix from â†’ to.
 // Used in tests to redirect production API base URLs to httptest servers.
 func redirectClient(from, to string) *http.Client {
 	return &http.Client{

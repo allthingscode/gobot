@@ -100,7 +100,7 @@ func runHeartbeatSubtest(t *testing.T, tc struct {
 		storageRoot:      dir,
 		tgToken:          "fake-token",
 		apiKey:           "fake-key",
-		gmailSecretsPath: filepath.Join(dir, "gmail"),
+		gmailSecretsPath: dir,
 	}
 	hb.check(context.Background())
 	if got := len(sender.sent); got != tc.wantAlertCount {
