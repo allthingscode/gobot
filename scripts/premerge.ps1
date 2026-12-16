@@ -54,7 +54,12 @@ try {
                         $quotedPath = "'" + ($wslPath -replace "'", $shellQuote) + "'"
                         $prefix = "cd $quotedPath && export GOCACHE=/tmp/gobot-premerge-go-cache GOLANGCI_LINT_CACHE=/tmp/gobot-premerge-lint-cache GOFLAGS=-mod=readonly && "
                         if ($leg -eq 'WSLRace') { $command = $prefix + 'go test -count=1 -race ./...' }
-                        else { $command = $prefix + '/usr/bin/pwsh -NoProfile -File scripts/check_test_temp.ps1' }
+                        else {
+                            # A private TMPDIR keeps concurrent WSL /tmp activity out of the leak diff.
+                            $command = $prefix + 'export TMPDIR=$(mktemp -d /tmp/gobot-premerge-XXXXXX) && ' +
+                                '/usr/bin/pwsh -NoProfile -File scripts/check_test_temp.ps1; rc=$?; ' +
+                                'rmdir "$TMPDIR" 2>/dev/null || { echo "premerge TMPDIR not empty: $TMPDIR"; [ $rc -eq 0 ] && rc=1; }; exit $rc'
+                        }
                         & wsl -e bash -lc $command
                         $code = $LASTEXITCODE
                     }
