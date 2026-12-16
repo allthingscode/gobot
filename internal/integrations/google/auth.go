@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/allthingscode/gobot/internal/secrets"
-	"github.com/allthingscode/gobot/internal/state"
 )
 
 const (
@@ -213,33 +212,9 @@ func waitForAuthCode(port int, expectedState string) (string, error) {
 }
 
 func persistToken(secretsRoot string, token *storedToken) error {
-	store := tokenStore(secretsRoot)
-	//nolint:gosec // RefreshToken is a secret, but we must marshal it to persist it.
-	tokenJSON, err := json.MarshalIndent(token, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal token: %w", err)
+	if err := SaveToken(context.Background(), secretsRoot, token); err != nil {
+		return fmt.Errorf("persist Google token: %w", err)
 	}
-
-	if saveErr := store.Set("google_oauth_token", string(tokenJSON)); saveErr == nil {
-		fmt.Println("Saved OAuth token to DPAPI secure storage.")
-	}
-
-	googlePath := GoogleTokenPath(secretsRoot)
-	if err := os.MkdirAll(filepath.Dir(googlePath), 0o755); err != nil {
-		return fmt.Errorf("create google token directory: %w", err)
-	}
-	if err := state.WriteFileAtomic(googlePath, tokenJSON, 0o600); err != nil {
-		return fmt.Errorf("failed to save google_token.json: %w", err)
-	}
-
-	gmailDir := filepath.Join(secretsRoot, "gmail")
-	_ = os.MkdirAll(gmailDir, 0o755)
-	gmailPath := filepath.Join(gmailDir, "token.json")
-	if err := state.WriteFileAtomic(gmailPath, tokenJSON, 0o600); err != nil {
-		return fmt.Errorf("failed to save gmail token: %w", err)
-	}
-
-	fmt.Printf("Successfully saved tokens to %s and %s\n", googlePath, gmailPath)
 	return nil
 }
 
@@ -308,90 +283,17 @@ func GoogleTokenPath(secretsRoot string) string {
 	return filepath.Join(secretsRoot, "google_token.json")
 }
 
-// BearerToken loads the token from secretsRoot/google_token.json, refreshes if
-// expired, persists the refreshed token, and returns a valid access token string.
-// Returns an error if the file is missing or refresh fails.
+// BearerToken returns an access token from the canonical owner.
 func BearerToken(ctx context.Context, secretsRoot string) (string, error) {
 	return bearerTokenWithClient(ctx, secretsRoot, TimeoutClient)
 }
 
-// bearerTokenWithClient is the testable inner implementation.
 func bearerTokenWithClient(ctx context.Context, secretsRoot string, client *http.Client) (string, error) {
-	if token, ok := tryLoadTokenFromDPAPI(ctx, secretsRoot, client); ok {
-		return token, nil
-	}
-
-	tok, path, err := loadTokenFromFile(secretsRoot)
+	tok, err := loadTokenWithClient(ctx, secretsRoot, client)
 	if err != nil {
-		return "", err
-	}
-
-	if tok.expired() {
-		if err := refreshAndSaveToken(ctx, tok, path, client); err != nil {
-			return "", err
-		}
+		return "", fmt.Errorf("load Google bearer token: %w", err)
 	}
 	return tok.Token, nil
-}
-
-func tryLoadTokenFromDPAPI(ctx context.Context, secretsRoot string, client *http.Client) (string, bool) {
-	store := tokenStore(secretsRoot)
-	tokenJSON, err := store.Get("google_oauth_token")
-	if err != nil || tokenJSON == "" {
-		return "", false
-	}
-
-	var tok storedToken
-	if err := json.Unmarshal([]byte(tokenJSON), &tok); err != nil {
-		return "", false
-	}
-
-	if tok.expired() {
-		if tok.RefreshToken == "" {
-			return "", false
-		}
-		if err := refreshToken(ctx, &tok, client); err != nil {
-			return "", false
-		}
-		//nolint:gosec // RefreshToken is a secret, but we must marshal it to persist it.
-		if updated, err := json.Marshal(tok); err == nil {
-			if err := store.Set("google_oauth_token", string(updated)); err != nil {
-				// The refreshed token is already valid for this call; secure-store
-				// persistence is best-effort so transient local store issues do
-				// not break long-running Google integrations.
-				return tok.Token, true
-			}
-		}
-	}
-	return tok.Token, true
-}
-
-func loadTokenFromFile(secretsRoot string) (*storedToken, string, error) {
-	path := GoogleTokenPath(secretsRoot)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, "", fmt.Errorf("google_token.json not found at %s: %w", path, err)
-	}
-
-	var tok storedToken
-	if err := json.Unmarshal(data, &tok); err != nil {
-		return nil, "", fmt.Errorf("invalid google_token.json: %w", err)
-	}
-	return &tok, path, nil
-}
-
-func refreshAndSaveToken(ctx context.Context, tok *storedToken, path string, client *http.Client) error {
-	if tok.RefreshToken == "" {
-		return fmt.Errorf("google token expired and no refresh_token present")
-	}
-	if err := refreshToken(ctx, tok, client); err != nil {
-		return fmt.Errorf("google token refresh: %w", err)
-	}
-	//nolint:gosec // RefreshToken is a secret
-	if updated, err := json.Marshal(tok); err == nil {
-		_ = state.WriteFileAtomic(path, updated, 0o600)
-	}
-	return nil
 }
 
 // refreshToken exchanges a refresh_token for a new access token, updating tok in place.
@@ -422,9 +324,10 @@ func refreshToken(ctx context.Context, tok *storedToken, client *http.Client) er
 		return fmt.Errorf("read response body: %w", err)
 	}
 	var result struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int    `json:"expires_in"`
-		Error       string `json:"error"`
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int    `json:"expires_in"`
+		Error        string `json:"error"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
 		return fmt.Errorf("invalid token refresh response: %w", err)
@@ -433,6 +336,9 @@ func refreshToken(ctx context.Context, tok *storedToken, client *http.Client) er
 		return fmt.Errorf("%s", result.Error)
 	}
 	tok.Token = result.AccessToken
+	if result.RefreshToken != "" {
+		tok.RefreshToken = result.RefreshToken
+	}
 	if result.ExpiresIn > 0 {
 		tok.Expiry = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second)
 	}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
-	"path/filepath"
 	"time"
 
 	"github.com/allthingscode/gobot/internal/bot"
@@ -14,7 +13,7 @@ import (
 )
 
 func (cd *CronDispatcher) newEmailService(ctx context.Context) (*google.Service, error) {
-	svc, err := google.NewService(ctx, filepath.Join(cd.secretsRoot, "gmail"))
+	svc, err := google.NewService(ctx, cd.secretsRoot)
 	if err != nil {
 		return nil, fmt.Errorf("gmail service: %w", err)
 	}

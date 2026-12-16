@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -74,10 +73,7 @@ func liveProbesList(httpClient *http.Client) *doctor.Probes {
 			return nil
 		},
 		ProbeGmail: func(gmailSecretsPath string) error {
-			// gmailSecretsPath is the directory containing token.json.
-			// google.NewService expects the directory path directly.
-			tokenDir := filepath.Dir(filepath.Join(gmailSecretsPath, "token.json"))
-			_, err := google.NewService(context.Background(), tokenDir)
+			_, err := google.NewService(context.Background(), gmailSecretsPath)
 			if err != nil {
 				return fmt.Errorf("new google service: %w", err)
 			}

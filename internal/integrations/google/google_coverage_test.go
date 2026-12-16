@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// ── Tasks ────────────────────────────────────────────────────────────────────
+// â”€â”€ Tasks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestListTasksWithClient_AuthError(t *testing.T) {
 	t.Parallel()
@@ -105,7 +105,7 @@ func TestUpdateTaskWithClient_Success(t *testing.T) {
 	}
 }
 
-// ── Tasks thin wrappers (no token) ───────────────────────────────────────────
+// â”€â”€ Tasks thin wrappers (no token) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestListTasks_NoToken(t *testing.T) {
 	t.Parallel()
@@ -131,7 +131,7 @@ func TestCompleteTask_NoToken(t *testing.T) {
 	}
 }
 
-// ── formatDueDate ─────────────────────────────────────────────────────────────
+// â”€â”€ formatDueDate â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestFormatDueDate(t *testing.T) {
 	t.Parallel()
@@ -146,7 +146,7 @@ func TestFormatDueDate(t *testing.T) {
 	}
 }
 
-// ── Search ───────────────────────────────────────────────────────────────────
+// â”€â”€ Search â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestNewSearchService_Defaults(t *testing.T) {
 	t.Parallel()
@@ -167,7 +167,7 @@ func TestExecuteSearch_MissingCreds(t *testing.T) {
 	}
 }
 
-// ── Gmail: GetHeader ─────────────────────────────────────────────────────────
+// â”€â”€ Gmail: GetHeader â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestGetHeader_NilPayload(t *testing.T) {
 	t.Parallel()
@@ -200,7 +200,7 @@ func TestGetHeader_NotFound(t *testing.T) {
 	}
 }
 
-// ── resolveClientCredentials ─────────────────────────────────────────────────
+// â”€â”€ resolveClientCredentials â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveClientCredentials_FileSuccess(t *testing.T) {
 	t.Parallel()
@@ -223,7 +223,7 @@ func TestResolveClientCredentials_FileSuccess(t *testing.T) {
 	}
 }
 
-// ── Calendar thin wrappers ────────────────────────────────────────────────────
+// â”€â”€ Calendar thin wrappers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestListUpcomingEvents_NoToken(t *testing.T) {
 	t.Parallel()
@@ -241,7 +241,7 @@ func TestCreateEvent_NoToken(t *testing.T) {
 	}
 }
 
-// ── apiGet non-401 error ──────────────────────────────────────────────────────
+// â”€â”€ apiGet non-401 error â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestAPIGet_500Error(t *testing.T) {
 	t.Parallel()
@@ -312,7 +312,7 @@ func TestResolveClientCredentials_InvalidJSON(t *testing.T) {
 	}
 }
 
-// ── persistToken ──────────────────────────────────────────────────────────────
+// â”€â”€ persistToken â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestPersistToken(t *testing.T) {
 	t.Parallel()
@@ -325,12 +325,12 @@ func TestPersistToken(t *testing.T) {
 	if err := persistToken(dir, tok); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if _, err := os.Stat(GoogleTokenPath(dir)); err != nil {
-		t.Errorf("expected google_token.json to exist: %v", err)
+	if _, err := LoadToken(context.Background(), dir); err != nil {
+		t.Errorf("expected stored token: %v", err)
 	}
 }
 
-// ── ExtractBody additional paths ──────────────────────────────────────────────
+// â”€â”€ ExtractBody additional paths â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestExtractBody_WithPlainTextPart(t *testing.T) {
 	t.Parallel()
@@ -385,7 +385,7 @@ func TestExtractBody_NilPayload(t *testing.T) {
 	}
 }
 
-// ── doGoogleRequest additional error paths ────────────────────────────────────
+// â”€â”€ doGoogleRequest additional error paths â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestDoGoogleRequest_DecodeError(t *testing.T) {
 	t.Parallel()
@@ -412,7 +412,7 @@ func TestDoGoogleRequest_ClientError(t *testing.T) {
 	}
 }
 
-// ── NewService expired-no-refresh path ────────────────────────────────────────
+// â”€â”€ NewService expired-no-refresh path â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestNewService_ExpiredNoRefreshToken(t *testing.T) {
 	t.Parallel()
@@ -421,8 +421,9 @@ func TestNewService_ExpiredNoRefreshToken(t *testing.T) {
 		Token:  "old-token",
 		Expiry: time.Now().Add(-time.Hour),
 	}
-	data, _ := json.Marshal(tok) //nolint:gosec // G117: storedToken.RefreshToken is intentionally empty in test
-	_ = os.WriteFile(filepath.Join(dir, "token.json"), data, 0o600)
+	if err := SaveToken(context.Background(), dir, &tok); err != nil {
+		t.Fatal(err)
+	}
 
 	_, err := NewService(context.Background(), dir)
 	if err == nil || !errors.Is(err, ErrNeedsReauth) {
@@ -430,7 +431,7 @@ func TestNewService_ExpiredNoRefreshToken(t *testing.T) {
 	}
 }
 
-// ── GetMessage error paths ────────────────────────────────────────────────────
+// â”€â”€ GetMessage error paths â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestGetMessage_BadRequest(t *testing.T) {
 	t.Parallel()
@@ -459,12 +460,12 @@ func TestGetMessage_ContextCancelled(t *testing.T) {
 	}
 }
 
-// ── NewService error paths ────────────────────────────────────────────────────
+// â”€â”€ NewService error paths â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestNewService_NoTokenFile(t *testing.T) {
 	t.Parallel()
 	_, err := NewService(context.Background(), t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), "token.json not found") {
+	if err == nil || !errors.Is(err, ErrNeedsReauth) {
 		t.Errorf("expected token.json not found error, got %v", err)
 	}
 }
@@ -472,14 +473,16 @@ func TestNewService_NoTokenFile(t *testing.T) {
 func TestNewService_InvalidJSON(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "token.json"), []byte(`{not json`), 0o600)
+	if err := os.WriteFile(filepath.Join(dir, "token.json"), []byte(`{not json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_, err := NewService(context.Background(), dir)
-	if err == nil || !strings.Contains(err.Error(), "invalid token.json") {
+	if err == nil || !errors.Is(err, ErrNeedsReauth) {
 		t.Errorf("expected invalid token.json error, got %v", err)
 	}
 }
 
-// ── SearchMessages error path ─────────────────────────────────────────────────
+// â”€â”€ SearchMessages error path â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestSearchMessages_BadRequest(t *testing.T) {
 	t.Parallel()
@@ -496,7 +499,7 @@ func TestSearchMessages_BadRequest(t *testing.T) {
 	}
 }
 
-// ── apiGet additional error paths ─────────────────────────────────────────────
+// â”€â”€ apiGet additional error paths â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestAPIGet_DecodeError(t *testing.T) {
 	t.Parallel()
@@ -522,7 +525,7 @@ func TestAPIGet_ClientError(t *testing.T) {
 	}
 }
 
-// ── resolveClientCredentials missing file ─────────────────────────────────────
+// â”€â”€ resolveClientCredentials missing file â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestResolveClientCredentials_MissingFile(t *testing.T) {
 	t.Parallel()
@@ -532,14 +535,16 @@ func TestResolveClientCredentials_MissingFile(t *testing.T) {
 	}
 }
 
-// ── loadTokenFromFile invalid JSON ────────────────────────────────────────────
+// â”€â”€ loadTokenFromFile invalid JSON â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 func TestLoadTokenFromFile_InvalidJSON(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	_ = os.WriteFile(GoogleTokenPath(dir), []byte(`{not json`), 0o600)
-	_, _, err := loadTokenFromFile(dir)
-	if err == nil || !strings.Contains(err.Error(), "invalid google_token.json") {
+	if err := os.WriteFile(GoogleTokenPath(dir), []byte(`{not json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadToken(context.Background(), dir)
+	if err == nil || !errors.Is(err, ErrNeedsReauth) {
 		t.Errorf("expected invalid json error, got %v", err)
 	}
 }

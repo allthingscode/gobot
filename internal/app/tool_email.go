@@ -58,7 +58,7 @@ func newGoogleGmailService(ctx context.Context, secretsRoot string) (gmailServic
 }
 
 // newSendEmailTool returns a SendEmailTool that loads OAuth credentials from
-// secretsRoot/token.json and always sends to userEmail.
+// the Google token owner and always sends to userEmail.
 func newSendEmailTool(secretsRoot, storageRoot, userEmail string, registry *ToolRegistry, tracer *observability.DispatchTracer, tmgr *reporter.TemplateManager) *SendEmailTool {
 	return &SendEmailTool{
 		secretsRoot: secretsRoot,

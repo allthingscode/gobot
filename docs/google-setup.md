@@ -194,15 +194,17 @@ If you are using a personal `@gmail.com` account (External User Type) and your a
 *   **Alternative**: If you have a Google Workspace organization, use the **Internal** user type to avoid this expiration.
 
 ### Refresh Token Revocation
-If you need to force a full re-authorization, delete the Google OAuth token files under your resolved
-data root before running `gobot reauth` again:
+Gobot uses one encrypted `google_oauth_token` owner for Gmail, Calendar, and
+Tasks. Stores are per operating system: Windows uses DPAPI; non-Windows systems
+use AES-256-GCM with a key file. Set `GOBOT_ENCRYPTION_KEY_FILE` to override the
+non-Windows key file path. If the key is lost or the store is unreadable on this
+machine, run `gobot reauth` again.
 
-*   `{data root}/secrets/google_token.json`
-*   `{data root}/secrets/gmail/token.json`
-
-Use the `data:` path printed by `gobot init`, or resolve it from `runtime.storage_root`, `GOBOT_STORAGE`,
-`$GOBOT_HOME/data`, then the fallback default `~/gobot_data` as described in
-[Path Resolution](configuration.md#path-resolution).
+On first migration, valid legacy `google_token.json` and `gmail/token.json`
+files are imported and renamed with a `.migrated` suffix, never deleted. Invalid
+legacy files are left in place. If a `.migrated` destination already exists,
+the original is left in place. After migration, legacy files are not read again.
+To re-authorize, run `gobot reauth`.
 
 ## Internal vs. External Apps Summary
 

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -471,11 +470,7 @@ func (f calendarFixtureTransport) RoundTrip(r *http.Request) (*http.Response, er
 func installCalendarFixture(t *testing.T, behaviors []string, cancel context.CancelFunc) string {
 	t.Helper()
 	dir := t.TempDir()
-	tok, err := json.Marshal(map[string]any{"token": "synthetic", "expiry": time.Now().Add(time.Hour)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(google.GoogleTokenPath(dir), tok, 0o600); err != nil {
+	if err := google.SaveToken(context.Background(), dir, &google.Token{Token: "synthetic", Expiry: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	old := google.TimeoutClient

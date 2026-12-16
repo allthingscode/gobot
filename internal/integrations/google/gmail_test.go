@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -71,10 +70,11 @@ func setupGmailSearchMockServer(t *testing.T) *httptest.Server {
 
 func setupGmailService(t *testing.T, baseURL string) *Service {
 	t.Helper()
-	tmp := t.TempDir()
+	tmp := filepath.Join(t.TempDir(), "secrets")
 	tok := storedToken{Token: "fake-token", Expiry: time.Now().Add(1 * time.Hour)}
-	tokData, _ := json.Marshal(tok) //nolint:gosec // G117: test token, no real secret
-	_ = os.WriteFile(filepath.Join(tmp, "token.json"), tokData, 0o600)
+	if err := SaveToken(context.Background(), tmp, &tok); err != nil {
+		t.Fatal(err)
+	}
 
 	svc, err := NewService(context.Background(), tmp)
 	if err != nil {
@@ -108,10 +108,11 @@ func validateGmailGet(t *testing.T, svc *Service, ctx context.Context) {
 
 func TestNewService_Success(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := filepath.Join(t.TempDir(), "secrets")
 	tok := storedToken{Token: "test-token", Expiry: time.Now().Add(1 * time.Hour)}
-	tokData, _ := json.Marshal(tok) //nolint:gosec // G117: test token, no real secret
-	_ = os.WriteFile(filepath.Join(tmp, "token.json"), tokData, 0o600)
+	if err := SaveToken(context.Background(), tmp, &tok); err != nil {
+		t.Fatal(err)
+	}
 
 	svc, err := NewService(context.Background(), tmp)
 	if err != nil {
@@ -135,15 +136,15 @@ func TestNewService_Refresh(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	tmp := t.TempDir()
+	tmp := filepath.Join(t.TempDir(), "secrets")
 	tok := storedToken{
 		RefreshToken: "refresh-me",
 		TokenURI:     server.URL + "/token",
 		Expiry:       time.Now().Add(-1 * time.Hour),
 	}
-	tokData, _ := json.Marshal(tok) //nolint:gosec // G117: test token, no real secret
-	tokenPath := filepath.Join(tmp, "token.json")
-	_ = os.WriteFile(tokenPath, tokData, 0o600)
+	if err := SaveToken(context.Background(), tmp, &tok); err != nil {
+		t.Fatal(err)
+	}
 
 	svc, err := NewService(context.Background(), tmp)
 	if err != nil {
@@ -153,9 +154,10 @@ func TestNewService_Refresh(t *testing.T) {
 		t.Errorf("want %s, got %q", newTokenLiteral, svc.accessToken)
 	}
 
-	data, _ := os.ReadFile(tokenPath)
-	var updated storedToken
-	_ = json.Unmarshal(data, &updated)
+	updated, err := LoadToken(context.Background(), tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if updated.Token != newTokenLiteral {
 		t.Errorf("token.json not updated with new token")
 	}
@@ -176,14 +178,15 @@ func TestNewService_RefreshError(t *testing.T) {
 		server := httptest.NewServer(mux)
 		t.Cleanup(server.Close)
 
-		tmp := t.TempDir()
+		tmp := filepath.Join(t.TempDir(), "secrets")
 		tok := storedToken{
 			RefreshToken: "refresh-me",
 			TokenURI:     server.URL + "/token",
 			Expiry:       time.Now().Add(-1 * time.Hour),
 		}
-		tokData, _ := json.Marshal(tok) //nolint:gosec // G117: test token, no real secret
-		_ = os.WriteFile(filepath.Join(tmp, "token.json"), tokData, 0o600)
+		if err := SaveToken(context.Background(), tmp, &tok); err != nil {
+			t.Fatal(err)
+		}
 
 		_, err := NewService(context.Background(), tmp)
 		if err == nil || !strings.Contains(err.Error(), "AUTH_EXPIRED") {
@@ -200,14 +203,15 @@ func TestNewService_RefreshError(t *testing.T) {
 		server := httptest.NewServer(mux)
 		t.Cleanup(server.Close)
 
-		tmp := t.TempDir()
+		tmp := filepath.Join(t.TempDir(), "secrets")
 		tok := storedToken{
 			RefreshToken: "refresh-me",
 			TokenURI:     server.URL + "/token",
 			Expiry:       time.Now().Add(-1 * time.Hour),
 		}
-		tokData, _ := json.Marshal(tok) //nolint:gosec // G117: test token, no real secret
-		_ = os.WriteFile(filepath.Join(tmp, "token.json"), tokData, 0o600)
+		if err := SaveToken(context.Background(), tmp, &tok); err != nil {
+			t.Fatal(err)
+		}
 
 		_, err := NewService(context.Background(), tmp)
 		if err == nil || !strings.Contains(err.Error(), "invalid token refresh response") {

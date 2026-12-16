@@ -22,7 +22,7 @@ type Probes struct {
 	// ProbeGemini validates the Gemini API key with a minimal live call.
 	ProbeGemini func(apiKey, model string) error
 	// ProbeGmail validates Gmail OAuth2 credentials can produce an access token.
-	// gmailSecretsPath is the directory containing token.json (e.g. secrets/gmail).
+	// gmailSecretsPath is the root secrets directory.
 	ProbeGmail func(gmailSecretsPath string) error
 	// LookPath is used to find executables in the system PATH.
 	// Defaults to exec.LookPath if nil.
@@ -140,8 +140,7 @@ func GetResultsWithConfigDiagnostics(cfg *config.Config, probes *Probes, configD
 		r(checkAPIKey(cfg), true),
 		r(checkTelegram(cfg.TelegramToken(), p.ProbeTelegram), false),
 		r(checkGoogleOAuthSecrets(cfg), false),
-		r(checkGoogleToken(secretsRoot), false),
-		r(checkGmailToken(secretsRoot), false),
+		checkGoogleToken(secretsRoot),
 		r(checkJobsDir(cfg), false),
 		r(checkBrowser(cfg.Browser, p.LookPath), false),
 		r(checkAuthorization(cfg), false),

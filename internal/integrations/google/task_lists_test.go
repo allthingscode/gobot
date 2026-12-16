@@ -193,7 +193,7 @@ func TestResolveTaskListForCreate(t *testing.T) {
 		{name: "directory lookup failure", directoryStatus: http.StatusForbidden, wantErr: "HTTP 403"},
 		{name: "default lookup failure", defaultStatus: http.StatusNotFound, wantErr: "HTTP 404"},
 		{name: "unlisted default", defaultBody: `{"kind":"tasks#taskList","id":"missing","title":"Work"}`, wantErr: "does not match"},
-		{name: "missing credentials", noToken: true, wantErr: "google_token.json not found"},
+		{name: "missing credentials", noToken: true, wantErr: "Google OAuth credentials unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			old := TimeoutClient

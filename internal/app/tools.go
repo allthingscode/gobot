@@ -245,7 +245,7 @@ func appendGoogleTools(cfg *config.Config, tools []Tool, tracer *observability.D
 
 func appendGmailTools(cfg *config.Config, secretsRoot string, tools []Tool, registry *ToolRegistry, tmgr *reporter.TemplateManager, tracer *observability.DispatchTracer) []Tool {
 	if userEmail := cfg.Runtime.UserEmail; userEmail != "" {
-		gmailSecrets := filepath.Join(secretsRoot, "gmail")
+		gmailSecrets := secretsRoot
 		tools = append(tools, newSendEmailTool(gmailSecrets, cfg.StorageRoot(), userEmail, registry, tracer, tmgr))
 		if cfg.Runtime.GmailReadonly {
 			tools = append(tools, newSearchGmailTool(gmailSecrets, tracer))

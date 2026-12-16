@@ -152,11 +152,11 @@ Two different credential types need attention after migration:
 
 - **Gemini API key / Telegram bot token** are plain secrets — restoring them with `gobot secrets set` (above) is sufficient; no interactive re-auth is required.
 - **Telegram user pairing** lives in the database, not the vault. If you did not migrate `gobot.db`, re-pair authorized users with `gobot authorize <code-or-chat-id>` (see section 1).
-- **Google / Gmail OAuth tokens** are stored as separate token files (`{storageRoot}/secrets/google_token.json` and `secrets/gmail/token.json`), **not** in the DPAPI vault. These are user/consent-bound and must be regenerated on the new machine. With `client_secrets.json` in place, run:
+- **Google / Gmail OAuth tokens** share the encrypted `google_oauth_token` owner. Stores are per OS; re-run `gobot reauth` if the store cannot be decrypted. See [Google setup](google-setup.md).
   ```powershell
   .\bin\gobot.exe reauth
   ```
-  This launches the interactive Google/Gmail authorization flow and writes fresh tokens. Confirm with `gobot doctor` — the `google token` and `gmail token` checks should report valid expiries.
+  This launches the interactive Google/Gmail authorization flow and writes fresh tokens. Confirm with `gobot doctor`; the `google token` check should report a valid expiry.
 
 ### Failure Case: Secrets Lost or Account Deleted
 If you skip the export step and only have the encrypted `dpapi_secrets.json`, or the original Windows account/profile is deleted or its SID changes (new account, profile migration, OS reinstall):

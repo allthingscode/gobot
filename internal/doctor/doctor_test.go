@@ -593,10 +593,6 @@ func TestRun_AllChecksPass(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Mock valid token files
-	writeTokenJSON(t, filepath.Join(root, "secrets"), "google_token.json", time.Now().Add(1*time.Hour), "")
-	writeTokenJSON(t, filepath.Join(root, "secrets", "gmail"), "token.json", time.Now().Add(1*time.Hour), "")
-
 	t.Setenv("GEMINI_API_KEY", "test-key-for-run-1234")
 
 	cfg := cfgWithRoot(root)
