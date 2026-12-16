@@ -264,6 +264,7 @@ func TestBuildAgentStack_IndependentOwners(t *testing.T) {
 }
 
 func TestBuildAgentStack_CleanupStopsMCPServers(t *testing.T) {
+	t.Setenv(testutil.HelperProcessEnv, "1")
 	t.Setenv("GO_WANT_MCP_HELPER", "1")
 	t.Setenv("GO_MCP_BEHAVIOR", "")
 	registry := provider.NewRegistry()

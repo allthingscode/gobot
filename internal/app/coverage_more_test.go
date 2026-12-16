@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/allthingscode/gobot/internal/testutil"
 	"io"
 	"os"
 	"strings"
@@ -355,7 +356,7 @@ func TestMCPServerStartCallAndStop(t *testing.T) {
 			Command: os.Args[0],
 			Args:    []string{"-test.run=TestMCPServerHelperProcess", "--"},
 		},
-		env: map[string]string{"GO_WANT_MCP_HELPER": "1"},
+		env: map[string]string{testutil.HelperProcessEnv: "1", "GO_WANT_MCP_HELPER": "1"},
 	}
 
 	resp, err := srv.Call(ctx, "tools/list", map[string]any{"limit": 1})

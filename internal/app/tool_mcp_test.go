@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/allthingscode/gobot/internal/testutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -451,7 +452,7 @@ func newHelperMCPServer(t *testing.T, behavior string) *MCPServer {
 	srv := &MCPServer{
 		name: "helper",
 		cfg:  helperMCPServerConfig(),
-		env:  map[string]string{"GO_WANT_MCP_HELPER": "1", "GO_MCP_BEHAVIOR": behavior},
+		env:  map[string]string{testutil.HelperProcessEnv: "1", "GO_WANT_MCP_HELPER": "1", "GO_MCP_BEHAVIOR": behavior},
 	}
 	if behavior == "stall_after_init" {
 		lifetime := filepath.Join(t.TempDir(), "lifetime")
@@ -914,6 +915,7 @@ func TestMCPServer_DeadTransportRestartsOnNextCall(t *testing.T) {
 }
 
 func TestAppendMCPTools_DiscoveryBoundedAndStopsFailedServer(t *testing.T) {
+	t.Setenv(testutil.HelperProcessEnv, "1")
 	t.Setenv("GO_WANT_MCP_HELPER", "1")
 	t.Setenv("GO_MCP_BEHAVIOR", "silent_list")
 	origFn := enumerateMCPToolsFunc
@@ -948,6 +950,7 @@ func TestAppendMCPTools_DiscoveryBoundedAndStopsFailedServer(t *testing.T) {
 }
 
 func TestAppendMCPTools_CleanupStopsServersIdempotently(t *testing.T) {
+	t.Setenv(testutil.HelperProcessEnv, "1")
 	t.Setenv("GO_WANT_MCP_HELPER", "1")
 	t.Setenv("GO_MCP_BEHAVIOR", "")
 	cfg := &config.Config{Tools: config.ToolsConfig{MCPServers: map[string]config.MCPServerConfig{"live": helperMCPServerConfig()}}}

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/allthingscode/gobot/internal/testutil"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -39,7 +40,7 @@ func TestMCPDescendantProbe(t *testing.T) {
 	t.Cleanup(func() { cleanupMCPProbe(t, pidFile) })
 	s := &MCPServer{name: "descendant-probe", cfg: config.MCPServerConfig{
 		Command: os.Args[0], Args: []string{probeTestArg},
-	}, env: map[string]string{probeHelperEnv: "server", probePIDEnv: pidFile}}
+	}, env: map[string]string{testutil.HelperProcessEnv: "1", probeHelperEnv: "server", probePIDEnv: pidFile}}
 	t.Cleanup(func() { _ = s.stop() })
 	if err := s.start(context.Background()); err != nil {
 		t.Fatalf("start MCP helper: %v", err)
@@ -85,7 +86,7 @@ func TestMCPProcessTreeSetupFailure(t *testing.T) {
 	t.Cleanup(func() { cleanupMCPProbe(t, pidFile) })
 	s := &MCPServer{name: "fallback-probe", cfg: config.MCPServerConfig{
 		Command: os.Args[0], Args: []string{probeTestArg},
-	}, env: map[string]string{probeHelperEnv: "server", probePIDEnv: pidFile}}
+	}, env: map[string]string{testutil.HelperProcessEnv: "1", probeHelperEnv: "server", probePIDEnv: pidFile}}
 	t.Cleanup(func() { _ = s.stop() })
 	if err := s.start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
@@ -118,7 +119,7 @@ func TestMCPProcessTreeRestart(t *testing.T) {
 	t.Cleanup(func() { cleanupMCPProbe(t, pidFile) })
 	s := &MCPServer{name: "restart-probe", cfg: config.MCPServerConfig{
 		Command: os.Args[0], Args: []string{probeTestArg},
-	}, env: map[string]string{probeHelperEnv: "server", probePIDEnv: pidFile}}
+	}, env: map[string]string{testutil.HelperProcessEnv: "1", probeHelperEnv: "server", probePIDEnv: pidFile}}
 	t.Cleanup(func() { _ = s.stop() })
 	if err := s.start(context.Background()); err != nil {
 		t.Fatalf("first start: %v", err)
@@ -156,8 +157,9 @@ func runMCPProbeHelper(mode string) {
 		blockMCPProbe()
 	}
 	// The test process is the controlled helper and has no request context.
-	cmd := exec.Command(os.Args[0], probeTestArg) //nolint:gosec,noctx // re-executes this test binary
+	cmd := exec.CommandContext(context.Background(), os.Args[0], probeTestArg) //nolint:gosec // re-executes this test binary
 	cmd.Env = append(os.Environ(), probeHelperEnv+"=grandchild")
+	testutil.MarkHelperProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
