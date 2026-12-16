@@ -3,7 +3,9 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -25,6 +27,26 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode, createTemp func(string, string) (atomicTempFile, error)) error {
+	return writeFileAtomicWriter(path, perm, func(w io.Writer) error {
+		n, err := w.Write(data)
+		if err != nil {
+			return fmt.Errorf("write data: %w", err)
+		}
+		if n != len(data) {
+			return io.ErrShortWrite
+		}
+		return nil
+	}, createTemp)
+}
+
+// WriteFileAtomicWriter streams data to a temporary file before replacing path.
+func WriteFileAtomicWriter(path string, perm os.FileMode, write func(io.Writer) error) error {
+	return writeFileAtomicWriter(path, perm, write, func(dir, pattern string) (atomicTempFile, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+}
+
+func writeFileAtomicWriter(path string, perm os.FileMode, write func(io.Writer) error, createTemp func(string, string) (atomicTempFile, error)) error {
 	// Ensure the parent directory exists.
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -44,20 +66,17 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode, createTemp func
 	}()
 
 	// Write data to temp file.
-	if _, err := tempFile.Write(data); err != nil {
-		_ = tempFile.Close()
-		return fmt.Errorf("writing to temp file: %w", err)
+	if err := write(tempFile); err != nil {
+		return closeAtomicTempOnError(tempFile, fmt.Errorf("writing to temp file: %w", err))
 	}
 
 	// Set permissions before closing.
 	if err := tempFile.Chmod(perm); err != nil {
-		_ = tempFile.Close()
-		return fmt.Errorf("setting file permissions: %w", err)
+		return closeAtomicTempOnError(tempFile, fmt.Errorf("setting file permissions: %w", err))
 	}
 
 	if err := tempFile.Sync(); err != nil {
-		_ = tempFile.Close()
-		return fmt.Errorf("syncing temp file: %w", err)
+		return closeAtomicTempOnError(tempFile, fmt.Errorf("syncing temp file: %w", err))
 	}
 
 	if err := tempFile.Close(); err != nil {
@@ -71,6 +90,13 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode, createTemp func
 
 	// Success - prevent cleanup defer from removing the file.
 	return nil
+}
+
+func closeAtomicTempOnError(file atomicTempFile, cause error) error {
+	if err := file.Close(); err != nil {
+		return errors.Join(cause, fmt.Errorf("closing temp file: %w", err))
+	}
+	return cause
 }
 
 // ReadFileJSON reads a JSON file and unmarshals it into v.
