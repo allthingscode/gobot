@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-//nolint:paralleltest // The encryption key override is process-wide.
 func TestOwnerNonWindowsRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	key := filepath.Join(dir, "key")
