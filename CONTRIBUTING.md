@@ -50,6 +50,7 @@ golangci-lint run --modules-download-mode=readonly
 ## Submitting Changes
 - **Atomic Commits**: One logical change per PR.
 - **CI Validation**: All CI checks (lint, test, doc-lint, coverage) must pass before review.
+- **Merge gate**: Every merge to `master` must pass `pwsh -NoProfile -File scripts/premerge.ps1` first. It runs golangci-lint for Windows and `GOOS=linux`, the Windows test suite, the WSL full-module `-race` run, and the WSL `scripts/check_test_temp.ps1` leak check (CI's ubuntu leg). It fails closed when WSL, WSL `go`, or WSL `pwsh` is missing, and a run with `-Skip` never counts as a pass.
 - **Commit Messages**: Use the imperative mood and present tense (e.g., `add`, `fix`, `refactor`).
 - **Documentation**: Update relevant documentation in `docs/` if your change affects architecture or configuration.
 

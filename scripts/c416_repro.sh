@@ -69,19 +69,53 @@ else
     failures=$((failures + 1))
 fi
 
-if [ -f "$repo/scripts/premerge.ps1" ]; then
-    echo 'PASS 3: scripts/premerge.ps1 exists (contents not validated)'
+git rm --cached -q encoding.txt
+for bytes in '\357\273\277text\n' '\303\203\n' '\303\202\n'; do
+    printf "$bytes" > encoding.txt
+    git add encoding.txt
+    # The hook must inspect the index even if the working tree is clean text.
+    printf 'clean\n' > encoding.txt
+    if sh "$repo/scripts/hooks/pre-commit" > "$tmp/hook.log" 2>&1; then
+        echo 'FAIL 2: hook accepted an encoding lead or BOM in the index'
+        failures=$((failures + 1))
+    fi
+    git rm --cached -q -f encoding.txt
+done
+mkdir -p testdata
+printf '\303\203\n' > testdata/fixture.txt
+printf '\000\303\203\n' > binary.dat
+git add testdata/fixture.txt binary.dat
+if ! sh "$repo/scripts/hooks/pre-commit" > "$tmp/hook.log" 2>&1; then
+    echo 'FAIL 2: hook rejected a binary or testdata fixture'
+    failures=$((failures + 1))
+fi
+git rm --cached -q testdata/fixture.txt binary.dat
+printf '\357\273\277{}\n' > config.sample.json
+git add config.sample.json
+if ! sh "$repo/scripts/hooks/pre-commit" > "$tmp/hook.log" 2>&1; then
+    echo 'FAIL 2: hook rejected the required BOM on config.sample.json'
+    failures=$((failures + 1))
+fi
+git rm --cached -q config.sample.json
+
+gate="$repo/scripts/premerge.ps1"
+if [ -f "$gate" ] &&
+    grep -q "'WindowsLint'.*golangci-lint run ./\.\.\." "$gate" &&
+    grep -q "'LinuxLint'.*golangci-lint run ./\.\.\." "$gate" &&
+    grep -q "'WindowsTest'.*go test -mod=readonly -count=1 ./\.\.\." "$gate" &&
+    grep -q 'go test -count=1 -race ./\.\.\.' "$gate" &&
+    grep -q 'wsl -e bash -lc' "$gate"; then
+    echo 'PASS 3: merge gate specifies both lint passes and both full-module test legs'
 else
-    echo 'FAIL 3: scripts/premerge.ps1 is missing'
+    echo 'FAIL 3: merge gate is missing a required full-module leg'
     failures=$((failures + 1))
 fi
 
-# Structural check only: the actual Linux temp leg needs a separate behavioral
-# test once its interface exists. Do not run WSL, tests, or gobot here.
-if [ -f "$repo/scripts/premerge.ps1" ] &&
-    grep -qi 'wsl' "$repo/scripts/premerge.ps1" &&
-    grep -qiE 'check_test_temp|gobot-tests-' "$repo/scripts/premerge.ps1"; then
-    echo 'PASS 4: merge gate references WSL and a temp leak check (behavior not validated)'
+# Structural check: the actual Linux temp leg is not run by this fixture.
+if [ -f "$gate" ] && grep -q 'WSLTemp' "$gate" &&
+    grep -q '/usr/bin/pwsh -NoProfile -File scripts/check_test_temp.ps1' "$gate" &&
+    grep -q 'wsl -e bash -lc' "$gate"; then
+    echo 'PASS 4: WSL temp leg invokes check_test_temp.ps1'
 else
     echo 'FAIL 4: no local merge gate references a WSL temp leak check'
     failures=$((failures + 1))
