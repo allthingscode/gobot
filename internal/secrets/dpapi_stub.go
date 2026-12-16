@@ -11,8 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-
-	"github.com/allthingscode/gobot/internal/state"
 )
 
 // protect encrypts plaintext using AES-256-GCM with a per-user key stored at
@@ -90,18 +88,31 @@ func KeyFilePath() string {
 // persisting a fresh key if the file does not yet exist.
 func loadOrCreateKey() ([]byte, error) {
 	path := KeyFilePath()
-	data, err := os.ReadFile(path)
-	if err == nil {
-		if len(data) != 32 {
-			return nil, fmt.Errorf("load key: unexpected key length %d (want 32)", len(data))
-		}
-		return data, nil
-	}
+	key, err := readKey(path)
 	if !errors.Is(err, os.ErrNotExist) {
+		return key, err
+	}
+	return createKey(path)
+}
+
+func readKey(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, err //nolint:wrapcheck // Callers test for os.ErrNotExist.
+	}
+	if err != nil {
 		return nil, fmt.Errorf("load key: read %s: %w", path, err)
 	}
+	if len(data) != 32 {
+		return nil, fmt.Errorf("load key: unexpected key length %d (want 32)", len(data))
+	}
+	return data, nil
+}
 
-	// Generate a fresh 32-byte (256-bit) random key.
+// createKey publishes a fresh key without ever replacing an existing one: the
+// key is written to a temp file and hard-linked into place. If another process
+// won the race, its key is returned so nothing encrypted with it is orphaned.
+func createKey(path string) ([]byte, error) {
 	key := make([]byte, 32)
 	if _, err := io.ReadFull(rand.Reader, key); err != nil {
 		return nil, fmt.Errorf("load key: generate: %w", err)
@@ -109,8 +120,38 @@ func loadOrCreateKey() ([]byte, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("load key: mkdir: %w", err)
 	}
-	if err := state.WriteFileAtomic(path, key, 0o600); err != nil {
-		return nil, fmt.Errorf("load key: write %s: %w", path, err)
+	tmp, err := writeTempKey(filepath.Dir(path), key)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	err = os.Link(tmp, path)
+	if errors.Is(err, os.ErrExist) {
+		return readKey(path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load key: publish %s: %w", path, err)
 	}
 	return key, nil
+}
+
+func writeTempKey(dir string, key []byte) (string, error) {
+	f, err := os.CreateTemp(dir, ".encryption-key-*")
+	if err != nil {
+		return "", fmt.Errorf("load key: create temp: %w", err)
+	}
+	name := f.Name()
+	_, werr := f.Write(key)
+	if werr == nil {
+		werr = f.Sync()
+	}
+	cerr := f.Close()
+	if werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(name)
+		return "", fmt.Errorf("load key: write temp: %w", werr)
+	}
+	return name, nil
 }

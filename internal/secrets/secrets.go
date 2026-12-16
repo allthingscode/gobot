@@ -37,8 +37,39 @@ func NewSecretsStore(storageRoot string) *SecretsStore {
 	}
 }
 
+// rootMissing avoids creating a storage root during a read.
+func (s *SecretsStore) rootMissing() bool {
+	_, err := os.Stat(filepath.Dir(filepath.Dir(s.path)))
+	return os.IsNotExist(err)
+}
+
+// Exists reports whether the vault exists.
+func (s *SecretsStore) Exists() (bool, error) {
+	if s.rootMissing() {
+		return false, nil
+	}
+	unlock, err := state.LockFile(s.path, true)
+	if err != nil {
+		return false, fmt.Errorf("lock secrets: %w", err)
+	}
+	defer unlock()
+	_, err = os.Stat(s.path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("stat secrets: %w", err)
+	}
+	return true, nil
+}
+
 // Set encrypts value using DPAPI and stores it under key.
 func (s *SecretsStore) Set(key, value string) error {
+	unlock, err := state.LockFile(s.path, false)
+	if err != nil {
+		return fmt.Errorf("lock secrets: %w", err)
+	}
+	defer unlock()
 	encrypted, err := protect([]byte(value))
 	if err != nil {
 		return fmt.Errorf("secrets set %q: %w", key, err)
@@ -54,6 +85,14 @@ func (s *SecretsStore) Set(key, value string) error {
 // Get decrypts and returns the value for key.
 // Returns ("", nil) if the key does not exist.
 func (s *SecretsStore) Get(key string) (string, error) {
+	if s.rootMissing() {
+		return "", nil
+	}
+	unlock, err := state.LockFile(s.path, true)
+	if err != nil {
+		return "", fmt.Errorf("lock secrets: %w", err)
+	}
+	defer unlock()
 	m, err := s.load()
 	if err != nil {
 		return "", fmt.Errorf("load secrets: %w", err)
@@ -75,6 +114,14 @@ func (s *SecretsStore) Get(key string) (string, error) {
 
 // List returns a sorted list of all keys in the store.
 func (s *SecretsStore) List() ([]string, error) {
+	if s.rootMissing() {
+		return []string{}, nil
+	}
+	unlock, err := state.LockFile(s.path, true)
+	if err != nil {
+		return nil, fmt.Errorf("lock secrets: %w", err)
+	}
+	defer unlock()
 	m, err := s.load()
 	if err != nil {
 		return nil, fmt.Errorf("load secrets: %w", err)
@@ -89,6 +136,11 @@ func (s *SecretsStore) List() ([]string, error) {
 
 // Delete removes a key from the store. It is not an error if the key does not exist.
 func (s *SecretsStore) Delete(key string) error {
+	unlock, err := state.LockFile(s.path, false)
+	if err != nil {
+		return fmt.Errorf("lock secrets: %w", err)
+	}
+	defer unlock()
 	m, err := s.load()
 	if err != nil {
 		return fmt.Errorf("load secrets: %w", err)
