@@ -1,7 +1,9 @@
 package memory
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -83,8 +85,11 @@ func initializeJournal(journalPath string, t time.Time) error {
 	if err := os.MkdirAll(filepath.Dir(journalPath), 0o755); err != nil {
 		return fmt.Errorf("create journal directory %s: %w", filepath.Dir(journalPath), err)
 	}
-	date := t.Format("2006-01-02")
-	if err := os.WriteFile(journalPath, []byte("# "+date+"\n\n"), 0o600); err != nil {
+	f, err := openJournalFile(journalPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("initialize journal %s: %w", journalPath, err)
+	}
+	if err := writeAndCloseJournal(f, journalPath, "# "+t.Format("2006-01-02")+"\n\n"); err != nil {
 		return fmt.Errorf("initialize journal %s: %w", journalPath, err)
 	}
 	return nil
@@ -98,6 +103,8 @@ func WriteJournalEntry(storageRoot, entry string) bool {
 
 // WriteJournalEntryWithError appends a consolidation entry to the current day's
 // journal and returns the underlying filesystem failure, if any.
+// It closes the file but does not sync it; success does not guarantee survival
+// of a crash or power loss, and a failed write may leave a partial entry.
 func WriteJournalEntryWithError(storageRoot, entry string) error {
 	return writeJournalEntry(storageRoot, entry, time.Now(), os.MkdirAll, openJournalFile)
 }
@@ -128,12 +135,22 @@ func writeJournalEntry(storageRoot, entry string, t time.Time, mkdirAll func(str
 	if err != nil {
 		return fmt.Errorf("open journal %s: %w", journalPath, err)
 	}
-	defer func() { _ = f.Close() }()
+	return writeAndCloseJournal(f, journalPath, line)
+}
 
-	if _, err = f.WriteString(line); err != nil {
-		return fmt.Errorf("write journal %s: %w", journalPath, err)
+func writeAndCloseJournal(f journalFile, journalPath, content string) error {
+	n, writeErr := f.WriteString(content)
+	if writeErr == nil && n != len(content) {
+		writeErr = io.ErrShortWrite
 	}
-	return nil
+	if writeErr != nil {
+		writeErr = fmt.Errorf("write journal %s: %w", journalPath, writeErr)
+	}
+	closeErr := f.Close()
+	if closeErr != nil {
+		closeErr = fmt.Errorf("close journal %s: %w", journalPath, closeErr)
+	}
+	return errors.Join(writeErr, closeErr)
 }
 
 func indexOf(s string, b byte) int {
