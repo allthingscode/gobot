@@ -2,6 +2,7 @@ package testutil_test
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,21 @@ import (
 )
 
 func TestMain(m *testing.M) { os.Exit(testutil.RunHermeticTests(m)) }
+
+func TestHelperMarkerWithoutFixtureFailsClosed(t *testing.T) {
+	t.Parallel()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$") //nolint:gosec // re-executes this test binary
+	cmd.Env = append(os.Environ(), "GOBOT_HOME="+t.TempDir())
+	testutil.MarkHelperProcess(cmd)
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("helper outside fixture: err=%v, want exit 1\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "helper marker without inherited test fixture") {
+		t.Fatalf("missing fail-closed message:\n%s", out)
+	}
+}
 
 func TestKilledHelperLeavesNoTempRoot(t *testing.T) {
 	if os.Getenv("GOBOT_TEST_LEAK_PROBE") == "1" {

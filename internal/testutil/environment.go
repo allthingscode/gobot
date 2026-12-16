@@ -26,6 +26,10 @@ func RunHermeticTests(m *testing.M, cleanup ...func()) (code int) {
 	// Helpers inherit the parent's fixture and may call os.Exit or
 	// be killed. They must not allocate a root whose deferred cleanup cannot run.
 	if os.Getenv(HelperProcessEnv) == "1" {
+		if !inheritedFixture(os.Getenv("GOBOT_HOME")) {
+			fmt.Fprintln(os.Stderr, "helper marker without inherited test fixture")
+			return 1
+		}
 		return m.Run()
 	}
 	root, err := os.MkdirTemp("", "gobot-tests-*")
@@ -49,6 +53,19 @@ func RunHermeticTests(m *testing.M, cleanup ...func()) (code int) {
 		}
 	}
 	return m.Run()
+}
+
+// Helpers may redirect TMP to a private directory, so the root is identified by
+// its fixture name and existence rather than by the helper's os.TempDir().
+func inheritedFixture(home string) bool {
+	if !filepath.IsAbs(home) {
+		return false
+	}
+	if ok, err := filepath.Match("gobot-tests-*", filepath.Base(home)); err != nil || !ok {
+		return false
+	}
+	info, err := os.Stat(home) //nolint:gosec // test-only existence check of the inherited fixture root
+	return err == nil && info.IsDir()
 }
 
 // IsolateEnvironment gives a serial test its own home, storage and empty secrets
