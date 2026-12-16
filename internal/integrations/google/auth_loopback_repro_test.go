@@ -85,7 +85,12 @@ func dialLoopbackOrDone(t *testing.T, port int, done <-chan authResult) (net.Con
 
 func sendCallback(t *testing.T, conn net.Conn, query string) (*http.Response, error) {
 	t.Helper()
-	if _, err := fmt.Fprintf(conn, "GET /?%s HTTP/1.1\r\nHost: localhost\r\n\r\n", query); err != nil {
+	return sendLoopbackRequest(t, conn, "/?"+query)
+}
+
+func sendLoopbackRequest(t *testing.T, conn net.Conn, path string) (*http.Response, error) {
+	t.Helper()
+	if _, err := fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: localhost\r\n\r\n", path); err != nil {
 		return nil, fmt.Errorf("write callback: %w", err)
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
@@ -146,10 +151,51 @@ func TestLoopbackReproSecondRequestDoesNotBlock(t *testing.T) {
 
 func TestLoopbackReproRejectsMissingState(t *testing.T) {
 	t.Parallel()
-	got := callbackOnce(t, "code=injected")
-	if got.err == nil {
-		t.Fatalf("callback without a state parameter was accepted; code %q", got.code)
+	port := freeLoopbackPort(t)
+	done := startWaitForAuthCode(port)
+	conn := dialLoopback(t, port)
+	defer func() { _ = conn.Close() }()
+	for _, query := range []string{"code=injected", "code=injected&state=wrong&error=access_denied"} {
+		resp, err := sendCallback(t, conn, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("query %q: got status %d", query, resp.StatusCode)
+		}
 	}
+	assertValidCallback(t, conn, done)
+}
+
+func assertValidCallback(t *testing.T, conn net.Conn, done <-chan authResult) {
+	t.Helper()
+	resp, err := sendCallback(t, conn, "code=valid&state=expected")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid callback: got status %d", resp.StatusCode)
+	}
+	got := <-done
+	if got.err != nil || got.code != "valid" {
+		t.Fatalf("valid callback: got code %q, error %v", got.code, got.err)
+	}
+}
+
+func TestLoopbackFaviconDoesNotAbort(t *testing.T) {
+	t.Parallel()
+	port := freeLoopbackPort(t)
+	done := startWaitForAuthCode(port)
+	conn := dialLoopback(t, port)
+	defer func() { _ = conn.Close() }()
+	resp, err := sendLoopbackRequest(t, conn, "/favicon.ico")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("favicon: got status %d", resp.StatusCode)
+	}
+	assertValidCallback(t, conn, done)
 }
 
 func TestLoopbackReproReportsAccessDenied(t *testing.T) {
@@ -157,13 +203,5 @@ func TestLoopbackReproReportsAccessDenied(t *testing.T) {
 	got := callbackOnce(t, "error=access_denied&state=expected")
 	if got.err == nil || !strings.Contains(got.err.Error(), "access_denied") {
 		t.Fatalf("access_denied callback not reported explicitly: %v", got.err)
-	}
-}
-
-func TestLoopbackRejectsWrongState(t *testing.T) {
-	t.Parallel()
-	got := callbackOnce(t, "code=injected&state=wrong")
-	if got.err == nil || !strings.Contains(got.err.Error(), "state") {
-		t.Fatalf("wrong state was not rejected: %v", got.err)
 	}
 }

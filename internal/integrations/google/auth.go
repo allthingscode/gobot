@@ -145,12 +145,8 @@ type loopbackResult struct {
 	err  error
 }
 
-func callbackResult(r *http.Request, expectedState string) loopbackResult {
+func callbackResult(r *http.Request) loopbackResult {
 	query := r.URL.Query()
-	stateValue := query.Get("state")
-	if stateValue == "" || subtle.ConstantTimeCompare([]byte(stateValue), []byte(expectedState)) != 1 {
-		return loopbackResult{err: fmt.Errorf("invalid or missing OAuth state")}
-	}
 	if oauthErr := query.Get("error"); oauthErr != "" {
 		return loopbackResult{err: fmt.Errorf("OAuth authorization error: %s", oauthErr)}
 	}
@@ -162,7 +158,12 @@ func callbackResult(r *http.Request, expectedState string) loopbackResult {
 
 func authCallbackHandler(expectedState string, results chan<- loopbackResult) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		result := callbackResult(r, expectedState)
+		stateValue := r.URL.Query().Get("state")
+		if stateValue == "" || subtle.ConstantTimeCompare([]byte(stateValue), []byte(expectedState)) != 1 {
+			http.Error(w, "invalid or missing OAuth state", http.StatusBadRequest)
+			return
+		}
+		result := callbackResult(r)
 		if result.err != nil {
 			http.Error(w, result.err.Error(), http.StatusBadRequest)
 		} else {
