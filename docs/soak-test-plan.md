@@ -38,6 +38,14 @@ test is the current production binary used as-is (no source changes are in scope
 | Liveness file | `<STORAGE>\LIVENESS` |
 | PID lock | `<STORAGE>\logs\gobot.pid` |
 
+**Build under test (owner decision 2026-12-16).** The soak runs on the `master` tip
+pushed on Friday 2026-12-18. Day 0 rebuilds from that tip, re-runs
+`scripts\install_task.ps1`, and records the commit SHA in the Day 0 baseline. That build
+is frozen for the 30 days: no gobot change is deployed during the soak except a
+soak-blocking fix, and deploying one restarts the 30-day clock. Crucible framework work
+may continue elsewhere, but gobot's vendored `.crucible` bundle is not updated during the
+soak. The decision record is backlog item C-305a.
+
 **Daily operator burden.** "Zero-maintenance" refers to gobot, not to the operator.
 The operator performs a brief (~5 min) **read-only** observation each day (Section 3)
 and records the day's signals. The operator must NOT restart the service, edit
